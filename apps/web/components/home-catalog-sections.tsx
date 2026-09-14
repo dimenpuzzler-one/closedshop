@@ -4,32 +4,10 @@ import type { Product } from '@closed-commerce/types';
 import { Price } from '@closed-commerce/ui';
 import { ProductPrice } from '@/components/product-price';
 
-const CATEGORY_META: Record<string, { icon: string; description: string }> = {
-  선물세트: { icon: '🎁', description: '마음을 전하는 프리미엄 선물' },
-  식품: { icon: '🥩', description: '신선하고 맛있는 먹거리' },
-  건강: { icon: '🌿', description: '오늘도 건강한 하루' },
-  생활: { icon: '☕', description: '일상을 더 특별하게' },
-  뷰티: { icon: '✦', description: '아름다움을 위한 선택' },
-  '기업·단체': { icon: '◆', description: '대량구매 · 맞춤 견적' },
-};
-
-const CATEGORY_FALLBACK = [
-  { background: 'category-tone-sand', decoration: 'category-decor-bow' },
-  { background: 'category-tone-red', decoration: 'category-decor-orb' },
-  { background: 'category-tone-green', decoration: 'category-decor-leaf' },
-  { background: 'category-tone-cream', decoration: 'category-decor-vase' },
-  { background: 'category-tone-gold', decoration: 'category-decor-bottle' },
-  { background: 'category-tone-slate', decoration: 'category-decor-box' },
-];
-
 const PRODUCT_FALLBACK = ['product-tone-red', 'product-tone-wine', 'product-tone-green', 'product-tone-citrus', 'product-tone-sand', 'product-tone-black'];
 
 function usableImageUrl(url?: string): string | undefined {
   return url && (/^https?:\/\//.test(url) || url.startsWith('/brand/')) ? url : undefined;
-}
-
-function categoryMeta(name: string) {
-  return CATEGORY_META[name] ?? { icon: '✦', description: '딜키가 엄선한 특별한 상품' };
 }
 
 export function categoryHref(name: string) {
@@ -48,37 +26,6 @@ export function HomeFeatureStrip() {
   return (
     <div className="home-feature-strip" aria-label="딜키 쇼핑 혜택">
       {features.map(([icon, label]) => <span className="home-feature-chip" key={label}><span aria-hidden="true">{icon}</span>{label}</span>)}
-    </div>
-  );
-}
-
-export function HomeCategoryGrid({ categories, products }: { categories: string[]; products: Product[] }) {
-  const productCategoryNames = new Set(products.map((product) => product.category));
-  // 상품에 남아 있는 예전/오타 카테고리는 운영 설정에 등록된 카테고리가
-  // 아니므로 홈의 카테고리 카드에 다시 나타나면 안 된다.
-  const names = [...new Set(categories)]
-    .filter((name) => Boolean(name) && productCategoryNames.has(name))
-    .slice(0, 6);
-  if (names.length === 0) return null;
-
-  return (
-    <div className="home-category-grid">
-      {names.map((name, index) => {
-        const meta = categoryMeta(name);
-        const categoryProduct = products.find((product) => product.category === name);
-        const imageUrl = usableImageUrl(categoryProduct?.imageUrl);
-        const fallback = CATEGORY_FALLBACK[index % CATEGORY_FALLBACK.length];
-        if (!fallback) return null;
-        return (
-          <Link href={categoryHref(name)} className="home-category-card" key={name}>
-            <span className={`home-category-art ${fallback.background}`}>
-              {imageUrl ? <Image src={imageUrl} alt="" fill sizes="(max-width: 580px) 50vw, (max-width: 1100px) 33vw, 17vw" /> : <><span className={fallback.decoration} aria-hidden="true" /> <strong aria-hidden="true">{meta.icon}</strong></>}
-            </span>
-            <span className="home-category-copy"><strong>{name}</strong><small>{meta.description}</small></span>
-            <span className="home-category-arrow" aria-hidden="true">›</span>
-          </Link>
-        );
-      })}
     </div>
   );
 }

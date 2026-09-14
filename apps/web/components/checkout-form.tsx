@@ -6,10 +6,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { APP_NAME_KO } from '@closed-commerce/config';
 import { Price } from '@closed-commerce/ui';
-import {
-  PAYDATAKR_INSTALLMENT_MIN_AMOUNT,
-  type PayDataKrCheckoutParams,
-} from '@closed-commerce/payment';
+import type { PayDataKrCheckoutParams } from '@closed-commerce/payment';
 import {
   saveShippingAddress,
   setDefaultShippingAddress,
@@ -32,6 +29,7 @@ type OrderResult = {
   code?: string;
   checkoutUrl?: string;
   checkoutParams?: PayDataKrCheckoutParams;
+  installmentOptions?: string[];
 };
 
 type CheckoutFormProps = {
@@ -84,12 +82,13 @@ function submitPayDataKrForm(
  * KPD의 인증결제 endpoint는 HalbuInfo 한 값을 받기 때문에, 결제창을
  * 열기 전 주문서가 아니라 결제 팝업 안에서 고객이 개월 수를 고르게 한다.
  * 선택을 마치면 같은 팝업에서 KPD 인증결제 화면으로 POST한다.
+ * 고를 수 있는 개월은 서버가 결제금액을 보고 내려준 목록만 사용한다.
  */
 function renderPaymentSelectionWindow(
   paymentWindow: Window,
   action: string,
   params: PayDataKrCheckoutParams,
-  installmentEnabled: boolean,
+  installmentOptions: string[],
 ) {
   const doc = paymentWindow.document;
   doc.open();
@@ -133,9 +132,8 @@ function renderPaymentSelectionWindow(
   const select = doc.createElement('select');
   select.name = 'HalbuInfo';
   select.setAttribute('aria-label', '카드 할부');
-  const choices = installmentEnabled
-    ? ['00', ...Array.from({ length: 11 }, (_, index) => String(index + 2).padStart(2, '0'))]
-    : ['00'];
+  const choices = installmentOptions.length > 0 ? installmentOptions : ['00'];
+  const installmentEnabled = choices.length > 1;
   for (const value of choices) {
     const option = doc.createElement('option');
     option.value = value;
@@ -163,7 +161,8 @@ function renderPaymentSelectionWindow(
     form.acceptCharset = 'UTF-8';
     for (const [name, value] of Object.entries({
       ...params,
-      HalbuInfo: select.value,
+      // 목록에 없는 값이 남아 있으면 결제사가 할부 오류를 돌려주므로 일시불로 돌린다.
+      HalbuInfo: choices.includes(select.value) ? select.value : '00',
       popuptype: 'submit',
     })) {
       if (value === undefined) continue;
@@ -245,10 +244,6 @@ export function CheckoutForm({ initialAddresses }: CheckoutFormProps) {
   const [status, setStatus] = useState<'idle' | 'submitting' | 'awaiting' | 'error'>('idle');
   const [activePaymentWindow, setActivePaymentWindow] = useState<Window | null>(null);
   const [message, setMessage] = useState('');
-  const installmentEnabled = Boolean(
-    quote &&
-      quote.totals.paidAmount >= PAYDATAKR_INSTALLMENT_MIN_AMOUNT,
-  );
 
   useEffect(() => {
     if (status !== 'awaiting' || !activePaymentWindow) return;
@@ -395,7 +390,8 @@ export function CheckoutForm({ initialAddresses }: CheckoutFormProps) {
           paymentWindow!,
           result.checkoutUrl,
           result.checkoutParams,
-          installmentEnabled,
+          // 서버가 목록을 주지 않았다면 일시불만 고를 수 있게 둔다.
+          result.installmentOptions ?? ['00'],
         );
         setActivePaymentWindow(paymentWindow);
         setStatus('awaiting');

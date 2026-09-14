@@ -331,6 +331,22 @@ export function payDataKrHalbuInfo(value?: string): string {
   );
 }
 
+/**
+ * 결제금액 기준으로 고객에게 보여 줄 할부개월을 서버에서 정한다.
+ * 인증결제는 HalbuInfo 한 값만 받으므로 최종 선택은 브라우저가 하지만,
+ * 고를 수 있는 범위는 서버가 계산한 이 목록을 벗어나면 안 된다.
+ */
+export function payDataKrInstallmentOptions(amount: number): string[] {
+  if (!Number.isSafeInteger(amount) || amount < PAYDATAKR_INSTALLMENT_MIN_AMOUNT)
+    return ['00'];
+  return [
+    '00',
+    ...Array.from({ length: 11 }, (_, index) =>
+      String(index + 2).padStart(2, '0'),
+    ),
+  ];
+}
+
 /** 결제금액이 기준 미만이면 결제사에 일시불만 요청한다. */
 export function payDataKrHalbuInfoForAmount(
   amount: number,

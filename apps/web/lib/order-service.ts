@@ -14,6 +14,7 @@ import {
 } from '@closed-commerce/db';
 import {
   payDataKrAmount,
+  payDataKrInstallmentOptions,
   verifyPayDataKrLookup,
   payDataKrResultCode,
   payDataKrResultMessage,
@@ -73,6 +74,8 @@ export interface PreparedOrderResult {
   amount: number;
   checkoutUrl: string;
   checkoutParams: PayDataKrCheckoutParams;
+  /** 결제창에서 고를 수 있는 할부개월. 5만원 미만 주문은 일시불만 들어 있다. */
+  installmentOptions: string[];
 }
 
 function fail(status: number, message: string): never {
@@ -471,8 +474,6 @@ export async function prepareOrder(
       // 인증결제는 별도 창에서 진행한다. 브라우저가 팝업을 차단한 경우
       // checkout-form이 같은 창으로 다시 제출해 결제를 계속할 수 있다.
       popupType: 'popup',
-      // 결제 provider가 5만원 미만 주문은 일시불로 강제 보정한다.
-      halbuInfo: input.halbuInfo,
     });
 
     logServerEvent('order.prepare', requestId, {
@@ -488,6 +489,8 @@ export async function prepareOrder(
       amount: totals.paidAmount,
       checkoutUrl: provider.checkoutUrl,
       checkoutParams,
+      // 고객이 결제창에서 고르는 값이라도 고를 수 있는 범위는 서버가 정한다.
+      installmentOptions: payDataKrInstallmentOptions(totals.paidAmount),
     };
   } catch (error) {
     logServerError('order.prepare', requestId, error, {

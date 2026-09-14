@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { Container, SectionHeading } from '@closed-commerce/ui';
 import { ReferralGate } from '@/components/referral-gate';
 import { HomeHeroCarousel, type HomeHeroSlide } from '@/components/home-hero-carousel';
-import { HomeCategoryGrid, HomeCategoryProductSections, HomeFeatureStrip, HomeMiniProduct } from '@/components/home-catalog-sections';
+import { HomeCategoryProductSections, HomeFeatureStrip, HomeMiniProduct } from '@/components/home-catalog-sections';
 import { loadCategories, loadVisibleCatalog } from '@/lib/catalog-data';
 import { loadStoreSettings } from '@/lib/store-settings';
 
@@ -88,13 +88,6 @@ export default async function HomePage() {
       </section>
 
       <section className="home-features-section"><Container><HomeFeatureStrip /></Container></section>
-
-      <section className="section home-category-section">
-        <Container>
-          <div className="home-section-title-row"><div><p className="eyebrow">CATEGORY</p><h2>지금 인기 카테고리</h2><p className="muted">소중한 사람을 위한 특별한 선택, 딜키가 제안합니다.</p></div><Link href="/products" className="button button-ghost">전체보기 <span aria-hidden="true">›</span></Link></div>
-          <HomeCategoryGrid categories={categories} products={catalog.products} />
-        </Container>
-      </section>
 
       <section className="section home-category-products-section">
         <Container>

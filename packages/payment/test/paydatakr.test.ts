@@ -7,6 +7,7 @@ import {
   payDataKrAmount,
   payDataKrHalbuInfo,
   payDataKrHalbuInfoForAmount,
+  payDataKrInstallmentOptions,
   payDataKrResultCode,
 } from '../src/paydatakr';
 
@@ -112,6 +113,16 @@ describe('PayDataKr checkout parameters', () => {
         halbuInfo: '03',
       }).HalbuInfo,
     ).toBe('00');
+  });
+
+  it('offers installment months to the payment window only above the threshold', () => {
+    expect(payDataKrInstallmentOptions(49999)).toEqual(['00']);
+    const options = payDataKrInstallmentOptions(50000);
+    expect(options[0]).toBe('00');
+    expect(options.at(-1)).toBe('12');
+    expect(options).toHaveLength(12);
+    // 결제창이 그대로 쓰는 목록이므로 문서 형식을 벗어난 값이 섞이면 안 된다.
+    options.forEach((value) => expect(payDataKrHalbuInfo(value)).toBe(value));
   });
 
   it.each(['returnUrl', 'webhookUrl', 'cancelReturnUrl'] as const)('rejects a missing %s before starting checkout', (field) => {
