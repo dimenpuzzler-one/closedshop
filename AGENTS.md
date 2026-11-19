@@ -27,3 +27,9 @@ Supabase → Firebase/Firestore 또는 기타 인프라 마이그레이션 시 �
 7. platform ledger 갱신 (`C:\dev\platform\migration\ledgers\ledger.md`)
 
 새 구현이 검증되기 전에 기존 Supabase 경로를 제거하지 않는다.
+
+## 인간–AI 협업 맥락 읽기
+
+- 새 세션 첫 작업 시 `MAIL_TO_LLM.md`와 `AI_COLLABORATION_HISTORY.md`를 한 번 읽는다.
+- 컨텍스트 압축·초기화 후 또는 큰 과업 3개 이상을 끝내고 새 과업으로 넘어가며 맥락이 흐릿해졌을 때 재독한다. 50만 토큰 등 누적 수치를 정확히 안다고 가정하지 않는다.
+- 맥락이 유지되면 반복하지 않는다. 이 문서는 현재 사용자의 지시 및 기존 제품·보안·테스트·권한 규칙을 대체하지 않는다. 매트릭스는 현재 인증 체계가 아니다.
