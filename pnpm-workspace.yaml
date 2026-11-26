@@ -7,6 +7,7 @@ overrides:
 allowBuilds:
   esbuild: true
   sharp: true
+  workerd: true
 minimumReleaseAgeExclude:
   - '@img/sharp-darwin-arm64@0.35.5'
   - '@img/sharp-darwin-x64@0.35.5'
@@ -35,3 +36,4 @@ minimumReleaseAgeExclude:
   - '@img/sharp-win32-ia32@0.35.5'
   - '@img/sharp-win32-x64@0.35.5'
   - sharp@0.35.5
+  - cf@1.0.0-rc.6
