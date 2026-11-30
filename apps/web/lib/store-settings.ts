@@ -2,6 +2,7 @@ import { cache } from 'react';
 import { DEFAULT_SHIPPING_POLICY, type ShippingPolicy } from '@closed-commerce/commerce';
 import { getProductImageUrl, hasSupabaseEnv } from '@closed-commerce/db';
 import { createServerAppClient } from '@/lib/supabase-server';
+import { loadPublicStorefrontSettings } from '@/lib/cloudflare/public-catalog';
 
 export const DEFAULT_SHIPPING_CUTOFF_TIME = '14:00';
 
@@ -49,6 +50,33 @@ const COLUMNS =
   'shipping_cutoff_time, shipping_fee_per_carton, shipping_carton_quantity, free_shipping_threshold, hero_headline, hero_subheadline, hero_youtube_url, hero_banner_path, hero_slide_interval_seconds, site_theme, site_width, site_density';
 
 export const loadStoreSettings = cache(async (): Promise<StoreSettings> => {
+  if (process.env.DEALKEY_PUBLIC_CATALOG === '1') {
+    const data = await loadPublicStorefrontSettings();
+    return {
+      shippingCutoffTime: data.shipping_cutoff_time?.slice(0, 5) ?? DEFAULT_SHIPPING_CUTOFF_TIME,
+      shippingPolicy: {
+        cartonQuantity: data.shipping_carton_quantity ?? DEFAULT_SHIPPING_POLICY.cartonQuantity,
+        feePerCarton: data.shipping_fee_per_carton ?? DEFAULT_SHIPPING_POLICY.feePerCarton,
+        // null(무료배송 없음)과 0(전액 무료배송)은 다르므로 저장된 0은 보존한다.
+        freeShippingThreshold: data.free_shipping_threshold ?? undefined,
+      },
+      heroHeadline: data.hero_headline ?? '',
+      heroSubheadline: data.hero_subheadline ?? '',
+      heroYoutubeUrl: data.hero_youtube_url ?? '',
+      heroBannerUrl: data.hero_banner_path ? getProductImageUrl(data.hero_banner_path, '') : '',
+      heroSlideIntervalSeconds: data.hero_slide_interval_seconds ?? FALLBACK.heroSlideIntervalSeconds,
+      homeBanners: data.home_banners.map((banner) => ({
+        id: banner.id,
+        imageUrl: banner.image_url,
+        altText: banner.alt_text,
+        width: banner.width ?? undefined,
+        height: banner.height ?? undefined,
+      })),
+      siteTheme: data.site_theme ?? FALLBACK.siteTheme,
+      siteWidth: data.site_width ?? FALLBACK.siteWidth,
+      siteDensity: data.site_density ?? FALLBACK.siteDensity,
+    };
+  }
   if (!hasSupabaseEnv()) return FALLBACK;
   const client = await createServerAppClient();
   const [{ data }, { data: bannerRows }] = await Promise.all([

@@ -52,6 +52,38 @@ export interface PublicCategoryGroup {
   children: string[];
 }
 
+export interface PublicStorefrontSettings {
+  shipping_cutoff_time: string | null;
+  shipping_fee_per_carton: number | null;
+  shipping_carton_quantity: number | null;
+  free_shipping_threshold: number | null;
+  hero_headline: string | null;
+  hero_subheadline: string | null;
+  hero_youtube_url: string | null;
+  hero_banner_path: string | null;
+  hero_slide_interval_seconds: number | null;
+  site_theme: 'dealkey_gold' | 'warm_beige' | 'clean_white' | null;
+  site_width: 'standard' | 'wide' | null;
+  site_density: 'compact' | 'balanced' | 'spacious' | null;
+  home_banners: Array<{
+    id: string;
+    image_url: string;
+    alt_text: string;
+    width: number | null;
+    height: number | null;
+  }>;
+}
+
+type PublicStorefrontSettingsRow = Omit<PublicStorefrontSettings, 'home_banners'>;
+
+interface PublicHomeBannerRow {
+  id: string;
+  image_path: string;
+  alt_text: string;
+  width: number | null;
+  height: number | null;
+}
+
 const PRODUCT_COLUMNS =
   'id, slug, name, category, short_description, description, online_price, ' +
   'shipping_fee, shipping_bundle_quantity, home_sort_order, withdrawal_restriction, ' +
@@ -182,4 +214,50 @@ export async function loadPublicCategoryTree(): Promise<PublicCategoryGroup[]> {
     .map((row) => row.name);
   if (looseChildren.length > 0) groups.push({ name: '기타', children: looseChildren });
   return groups;
+}
+
+/** Public-only appearance and shipping values for the Cloudflare storefront. */
+export async function loadPublicStorefrontSettings(): Promise<PublicStorefrontSettings> {
+  const [settingsResult, bannersResult] = await Promise.all([
+    getCatalogDatabase()
+      .prepare('SELECT * FROM public_store_settings LIMIT 1')
+      .all<PublicStorefrontSettingsRow>(),
+    getCatalogDatabase()
+      .prepare('SELECT id, image_path, alt_text, width, height FROM public_store_home_banners ORDER BY sort_order, created_at')
+      .all<PublicHomeBannerRow>(),
+  ])
+  const settings = settingsResult.results[0]
+  const homeBanners = bannersResult.results.map((banner) => ({
+    id: banner.id,
+    image_url: getProductImageUrl(banner.image_path, ''),
+    alt_text: banner.alt_text,
+    width: banner.width,
+    height: banner.height,
+  }))
+
+  if (homeBanners.length === 0 && settings?.hero_banner_path) {
+    homeBanners.push({
+      id: 'legacy-home-banner',
+      image_url: getProductImageUrl(settings.hero_banner_path, ''),
+      alt_text: '딜키 메인 배너',
+      width: null,
+      height: null,
+    })
+  }
+
+  return {
+    shipping_cutoff_time: settings?.shipping_cutoff_time ?? null,
+    shipping_fee_per_carton: settings?.shipping_fee_per_carton ?? null,
+    shipping_carton_quantity: settings?.shipping_carton_quantity ?? null,
+    free_shipping_threshold: settings?.free_shipping_threshold ?? null,
+    hero_headline: settings?.hero_headline ?? null,
+    hero_subheadline: settings?.hero_subheadline ?? null,
+    hero_youtube_url: settings?.hero_youtube_url ?? null,
+    hero_banner_path: settings?.hero_banner_path ?? null,
+    hero_slide_interval_seconds: settings?.hero_slide_interval_seconds ?? null,
+    site_theme: settings?.site_theme ?? null,
+    site_width: settings?.site_width ?? null,
+    site_density: settings?.site_density ?? null,
+    home_banners: homeBanners,
+  }
 }
