@@ -1,6 +1,6 @@
 import { DEMO_PRODUCTS, DEMO_REFERRAL_CODES, getProductBySlug, getVisibleProducts } from '@closed-commerce/commerce';
 import { cache } from 'react';
-import { createServiceRoleSupabaseClient, resolveRuntimeMode } from '@closed-commerce/db';
+import { createServiceRoleSupabaseClient, getProductImageUrl, resolveRuntimeMode } from '@closed-commerce/db';
 import { findValidReferralCode } from '@closed-commerce/referral';
 import type { Product, ProductImage } from '@closed-commerce/types';
 import { createServerAppClient, getRequestUser } from '@/lib/supabase-server';
@@ -150,7 +150,7 @@ async function hydrate(client: AnyClient, rows: ProductRow[], imageMode: 'thumbn
   const stockByProduct = await loadAvailableStock(productIds);
   const imagesByProduct = new Map<string, ProductImage[]>();
   (imageRows ?? []).forEach((image) => {
-    const url = client.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl;
+    const url = getProductImageUrl(image.storage_path, client.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl);
     const current = imagesByProduct.get(image.product_id) ?? [];
     current.push({
       id: image.id,

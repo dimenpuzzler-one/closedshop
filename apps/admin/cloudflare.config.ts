@@ -7,5 +7,8 @@ export default defineConfig({ worker: defineWorker({
   compatibilityDate: '2026-11-26',
   compatibilityFlags: ['nodejs_compat'],
   assets: { htmlHandling: 'none', notFoundHandling: 'none', runWorkerFirst: ['/*', '!/_next/static/*', '!/*/_next/static/*'] },
-  env: { ASSETS: bindings.assets() },
+  env: {
+    ASSETS: bindings.assets(),
+    NEXT_PUBLIC_PRODUCT_IMAGE_BASE_URL: bindings.text('https://dealkey-media.moneypuzzler.workers.dev'),
+  },
 }) });

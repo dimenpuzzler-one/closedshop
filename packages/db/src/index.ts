@@ -184,6 +184,33 @@ export type Database = {
 
 export type AppSupabaseClient = SupabaseClient<Database>;
 
+/**
+ * Resolve a public product-image URL against the selected object store.
+ * The default stays on Supabase until a deployment explicitly sets the
+ * Cloudflare media origin, so production can migrate independently.
+ */
+export function getProductImageUrl(storagePath: string, supabasePublicUrl: string): string {
+  const mediaOrigin = process.env.NEXT_PUBLIC_PRODUCT_IMAGE_BASE_URL?.trim();
+  if (!mediaOrigin) return supabasePublicUrl;
+
+  try {
+    const origin = new URL(mediaOrigin);
+    const path = storagePath.split('/');
+    if (
+      origin.protocol !== 'https:' ||
+      origin.username ||
+      origin.password ||
+      origin.pathname !== '/' ||
+      !storagePath ||
+      path.some((part) => !part || part === '.' || part === '..')
+    ) return supabasePublicUrl;
+
+    return `${origin.origin}/product-images/${path.map(encodeURIComponent).join('/')}`;
+  } catch {
+    return supabasePublicUrl;
+  }
+}
+
 export function hasSupabaseEnv(): boolean {
   return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
 }

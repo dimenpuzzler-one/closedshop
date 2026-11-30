@@ -1,6 +1,6 @@
 import { cache } from 'react';
 import { DEFAULT_SHIPPING_POLICY, type ShippingPolicy } from '@closed-commerce/commerce';
-import { hasSupabaseEnv } from '@closed-commerce/db';
+import { getProductImageUrl, hasSupabaseEnv } from '@closed-commerce/db';
 import { createServerAppClient } from '@/lib/supabase-server';
 
 export const DEFAULT_SHIPPING_CUTOFF_TIME = '14:00';
@@ -62,7 +62,7 @@ export const loadStoreSettings = cache(async (): Promise<StoreSettings> => {
   ]);
   const homeBanners: HomeBanner[] = (bannerRows ?? []).map((banner) => ({
     id: banner.id,
-    imageUrl: client.storage.from('product-images').getPublicUrl(banner.image_path).data.publicUrl,
+    imageUrl: getProductImageUrl(banner.image_path, client.storage.from('product-images').getPublicUrl(banner.image_path).data.publicUrl),
     altText: banner.alt_text,
     width: banner.width ?? undefined,
     height: banner.height ?? undefined,
@@ -71,7 +71,7 @@ export const loadStoreSettings = cache(async (): Promise<StoreSettings> => {
   if (homeBanners.length === 0 && data?.hero_banner_path) {
     homeBanners.push({
       id: 'legacy-home-banner',
-      imageUrl: client.storage.from('product-images').getPublicUrl(data.hero_banner_path).data.publicUrl,
+      imageUrl: getProductImageUrl(data.hero_banner_path, client.storage.from('product-images').getPublicUrl(data.hero_banner_path).data.publicUrl),
       altText: '딜키 메인 배너',
     });
   }
@@ -87,7 +87,7 @@ export const loadStoreSettings = cache(async (): Promise<StoreSettings> => {
     heroSubheadline: data?.hero_subheadline ?? '',
     heroYoutubeUrl: data?.hero_youtube_url ?? '',
     heroBannerUrl: data?.hero_banner_path
-      ? client.storage.from('product-images').getPublicUrl(data.hero_banner_path).data.publicUrl
+      ? getProductImageUrl(data.hero_banner_path, client.storage.from('product-images').getPublicUrl(data.hero_banner_path).data.publicUrl)
       : '',
     heroSlideIntervalSeconds: data?.hero_slide_interval_seconds ?? FALLBACK.heroSlideIntervalSeconds,
     homeBanners,

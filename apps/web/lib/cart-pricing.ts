@@ -7,7 +7,7 @@ import {
   type CatalogLine,
   type ShippingPolicy,
 } from '@closed-commerce/commerce';
-import { createServiceRoleSupabaseClient, resolveRuntimeMode } from '@closed-commerce/db';
+import { createServiceRoleSupabaseClient, getProductImageUrl, resolveRuntimeMode } from '@closed-commerce/db';
 import { logServerError } from '@closed-commerce/observability';
 import type { CartItem } from '@closed-commerce/types';
 import { resolveCatalogAccess } from '@/lib/catalog-data';
@@ -155,7 +155,7 @@ export async function quoteCart(items: CartItem[]): Promise<CartQuote> {
   const imageMap = new Map<string, string>();
   (images ?? []).forEach((image) => {
     if (imageMap.has(image.product_id)) return;
-    imageMap.set(image.product_id, client.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl);
+    imageMap.set(image.product_id, getProductImageUrl(image.storage_path, client.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl));
   });
 
   const lines: QuotedLine[] = [];

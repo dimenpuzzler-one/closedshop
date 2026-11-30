@@ -1,6 +1,6 @@
 import { cache } from 'react';
 import { DEMO_PRODUCTS, DEMO_PROMOTIONS, DEMO_REFERRAL_CODES } from '@closed-commerce/commerce';
-import type { AppSupabaseClient } from '@closed-commerce/db';
+import { getProductImageUrl, type AppSupabaseClient } from '@closed-commerce/db';
 import type { B2BLead, Product, ProductImage, PromotionCode, ReferralCode } from '@closed-commerce/types';
 import { requireAdminClient } from '@/lib/admin-auth';
 
@@ -42,7 +42,7 @@ export async function loadAdminProducts(): Promise<{ source: AdminDataSource; pr
   }]));
   const imagesByProduct = new Map<string, ProductImage[]>();
   (imageRows ?? []).forEach((image) => {
-    const url = client.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl;
+    const url = getProductImageUrl(image.storage_path, client.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl);
     const current = imagesByProduct.get(image.product_id) ?? [];
     current.push({
       id: image.id,
@@ -148,7 +148,7 @@ export async function loadStoreSettings(): Promise<AdminStoreSettings> {
     heroSubheadline: data?.hero_subheadline ?? '',
     heroYoutubeUrl: data?.hero_youtube_url ?? '',
     heroBannerUrl: data?.hero_banner_path
-      ? client.storage.from('product-images').getPublicUrl(data.hero_banner_path).data.publicUrl
+      ? getProductImageUrl(data.hero_banner_path, client.storage.from('product-images').getPublicUrl(data.hero_banner_path).data.publicUrl)
       : '',
     heroSlideIntervalSeconds: data?.hero_slide_interval_seconds ?? SETTINGS_FALLBACK.heroSlideIntervalSeconds,
     siteTheme: data?.site_theme ?? SETTINGS_FALLBACK.siteTheme,
@@ -211,7 +211,7 @@ export async function loadHomeBanners(): Promise<{ source: AdminDataSource; bann
     banners: (data ?? []).map((banner) => ({
       id: banner.id,
       imagePath: banner.image_path,
-      imageUrl: client.storage.from('product-images').getPublicUrl(banner.image_path).data.publicUrl,
+      imageUrl: getProductImageUrl(banner.image_path, client.storage.from('product-images').getPublicUrl(banner.image_path).data.publicUrl),
       altText: banner.alt_text,
       sortOrder: banner.sort_order,
       isActive: banner.is_active,
