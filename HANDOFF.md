@@ -2,6 +2,8 @@
 
 ## Cloudflare 이전 진행 상황 (2026-11-30)
 
+- 2026-12-01 공개 카탈로그 재동기화 안전성을 보완했다. 기존 D1 projection을 먼저 지우던 동작을 제거하고 ID 기준 upsert 후 모든 원본 데이터를 쓴 다음 비공개/삭제된 항목을 정리하도록 바꿨다. 재시도 시 중복이 생기지 않으며, 실행 중간에 중단돼도 시작 단계에서 프리뷰 카탈로그가 비워지지 않는다. 이 변경은 동기화 스크립트만 수정하며 운영 DB/배포는 실행하지 않았다.
+
 - 고객몰 후보 브랜치 `codex/cloudflare-dealkey`의 `dealkey-compatibility-preview` Worker는 공개 카탈로그를 격리된 APAC D1 `dealkey-public-catalog`에서 읽는다. 활성·비숨김 공개 상품 11개와 옵션 11개, 이미지 44개, 카테고리 7개, 설정 1개, 배너 9개만 공개 projection에 적재했다. 원본 commerce snapshot DB는 Worker에 연결하지 않았고 회원가·재고·주문·결제·수수료·고객·감사 데이터도 projection에 넣지 않았다.
 - 새 프리뷰 `https://dealkey-compatibility-preview.moneypuzzler.workers.dev`에서 홈, `/products`, 대표 상품 상세가 반복 확인 시 모두 HTTP 200을 반환했고, `dealkey-media` 대표 이미지 HEAD는 200 `image/jpeg` 및 ETag를 반환했다. 상품·이미지 경로는 실제 D1/R2 데이터를 읽는다. 프리뷰는 계속 `workers.dev` 비운영 주소이며 `dealkey.co.kr` DNS/도메인은 변경하지 않았다.
 - 런타임 첫 검증에서 상대 import가 기본 Vercel 바인딩 모듈을 선택해 500이 발생했다. Cloudflare 별칭을 사용하는 import로 수정 후 Worker `81bc2bd7-5e57-4da5-9860-2001d0a18373`을 재배포했고, 목록·상세·홈을 재검증했다.

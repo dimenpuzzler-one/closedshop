@@ -47,6 +47,8 @@ function Invoke-D1Write([string]$Sql) {
 function Import-Rows([string]$Table, [string[]]$Columns, $Rows) {
   if (-not $Rows -or $Rows.Count -eq 0) { return 0 }
   $quotedColumns = $Columns -join ', '
+  $mutableColumns = @($Columns | Where-Object { $_ -ne 'id' })
+  $updateClause = ($mutableColumns | ForEach-Object { "$_ = excluded.$_" }) -join ', '
   $batchSize = 4
   for ($offset = 0; $offset -lt $Rows.Count; $offset += $batchSize) {
     $last = [Math]::Min($offset + $batchSize - 1, $Rows.Count - 1)
@@ -54,7 +56,8 @@ function Import-Rows([string]$Table, [string[]]$Columns, $Rows) {
     $tupleSql = foreach ($row in $batch) {
       '(' + (($row | ForEach-Object { ConvertTo-SqlLiteral $_ }) -join ', ') + ')'
     }
-    $insertSql = "INSERT INTO $Table ($quotedColumns) VALUES " + ($tupleSql -join ', ')
+    $insertSql = "INSERT INTO $Table ($quotedColumns) VALUES " + ($tupleSql -join ', ') +
+      " ON CONFLICT(id) DO UPDATE SET $updateClause"
     Invoke-D1Write $insertSql
   }
   return $Rows.Count
@@ -112,9 +115,7 @@ foreach ($entry in $queries.GetEnumerator()) {
 }
 
 # The target contains only public projections; the customer preview Worker binds to it.
-foreach ($table in @('home_banners', 'store_settings', 'product_images', 'product_options', 'product_categories', 'products')) {
-  Invoke-D1Write "DELETE FROM $table;"
-}
+# Upsert first so an interrupted source read/write never starts by emptying the current preview.
 
 $counts = [ordered]@{}
 $counts.products = Import-Rows 'products' @('id','slug','name','category','short_description','description','supply_cost','shipping_fee','shipping_bundle_quantity','home_sort_order','withdrawal_restriction','visibility','status','created_at') $projection.products
@@ -123,6 +124,23 @@ $counts.product_images = Import-Rows 'product_images' @('id','product_id','stora
 $counts.product_categories = Import-Rows 'product_categories' @('id','name','parent_id','sort_order','is_active') $projection.product_categories
 $counts.store_settings = Import-Rows 'store_settings' @('id','shipping_cutoff_time','shipping_fee_per_carton','shipping_carton_quantity','free_shipping_threshold','hero_headline','hero_subheadline','hero_youtube_url','hero_banner_path','hero_slide_interval_seconds','site_theme','site_width','site_density') $projection.store_settings
 $counts.home_banners = Import-Rows 'home_banners' @('id','image_path','alt_text','width','height','sort_order','created_at','is_active') $projection.home_banners
+
+# All source rows have been written. Only now remove stale rows that are no longer public.
+# This keeps hidden/retired products from remaining visible after a successful refresh.
+$pruneTables = [ordered]@{
+  products = 'public_store_products'
+  product_options = 'public_store_product_options'
+  product_images = 'public_store_product_images'
+  product_categories = 'public_store_categories'
+  store_settings = 'public_store_settings'
+  home_banners = 'public_store_home_banners'
+}
+foreach ($entry in $pruneTables.GetEnumerator()) {
+  $rows = $projection[$entry.Key]
+  $ids = @($rows | ForEach-Object { ConvertTo-SqlLiteral $_[0] })
+  $predicate = if ($ids.Count -gt 0) { 'id NOT IN (' + ($ids -join ', ') + ')' } else { '1 = 1' }
+  Invoke-D1Write "DELETE FROM $($entry.Key) WHERE $predicate;"
+}
 
 $verification = [ordered]@{
   products = @{ expected = $projection.products; view = 'public_store_products' }
