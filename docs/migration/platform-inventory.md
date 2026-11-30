@@ -54,8 +54,8 @@ The initial table-list API's catalog estimates showed zeros for populated tables
 
 ## Required work before production cutover
 
-1. Source export is complete and a local consistency check found no orphan references in the checked relations and no payment-to-order amount mismatches. Import and target-side reconciliation remain.
-2. Select Cloudflare data/auth/storage components and implement equivalent owner/admin authorization, database constraints, idempotency, audit and atomic order/payment behavior. A new APAC D1 database `dealkey-commerce` now exists; its schema is empty. R2 is not enabled in the account yet, and no images have been uploaded.
+1. Source export is complete and a local consistency check found no orphan references in the checked relations and no payment-to-order amount mismatches. All source rows are now imported into the APAC D1 snapshot; the 30 table counts match the 1,004 source rows.
+2. Replace the snapshot-only schema with a runtime schema that enforces required unique, foreign-key, check and transactional behavior. The D1 snapshot is not bound to either Worker. All 62 images are present in the private APAC R2 bucket and remote SHA-256 checks match the local manifest; add a Worker binding and authenticated/public image-serving route before use.
 3. Build a nonproduction integration environment with synthetic accounts, products, inventory, and payment callbacks. Never attach the production PayDataKR key or production write credentials to the public compatibility previews.
 4. Reconcile all 998 public rows, 6 Auth identities, and 62 image objects, including orders, payments, refunds and commissions; compare counts, foreign-key/orphan checks, totals, timestamps and IDs before cutover.
 5. Validate webhooks, duplicate callbacks, refunds, stale-order expiry, stock contention, admin actions, restore procedure, and customer login on the candidate.
