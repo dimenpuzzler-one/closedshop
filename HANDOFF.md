@@ -1,5 +1,14 @@
 # Dealkey(딜키) 핸드오프 문서
 
+## Cloudflare 이전 진행 상황 (2026-11-30)
+
+- 격리된 후보 브랜치 `codex/cloudflare-dealkey`에서 고객몰과 관리자를 별도 Cloudflare Worker 프리뷰로 배포했다. 고객몰 프리뷰는 `https://dealkey-web-migration-dealkey-compatibility-preview.moneypuzzler.workers.dev`, 관리자 프리뷰는 `https://dealkey-admin-migration-dealkey-admin-compatibility-preview.moneypuzzler.workers.dev`이다. 모두 `workers.dev` 비색인 프리뷰이며 운영 도메인/DNS는 변경하지 않았다.
+- 고객 홈/상품/로그인/체크아웃 및 관리자 로그인 GET은 200. 관리자 상품 API는 production 비밀값이 없어 503으로 fail-closed 동작했다. 주문 API GET은 허용되지 않아 405였다. 실제 주문/결제/API 쓰기, Supabase 변경, 고객 통지는 없었다.
+- Cloudflare 로그인 계정에서 `dealkey.co.kr` zone은 확인되지 않았다. 현재 프리뷰는 UI/런타임 호환성 확인에 한정되며, Supabase Auth/Postgres/Storage, PayDataKR, 주소검색, 주문·정산 등은 여전히 Vercel/Supabase 운영 의존성이다. 이관 완료 또는 Vercel 삭제로 간주하지 않는다.
+- 상세 검증·한계: [`docs/migration/cloudflare-candidate-20261126.md`](docs/migration/cloudflare-candidate-20261126.md).
+
+---
+
 > 마지막 갱신: **2026-09-14 (Asia/Seoul)** — 홈 카테고리 카드 영역 제거, 할부 선택지를 서버가 결정하도록 정리
 > 저장소: https://github.com/dimenpuzzler-one/closedshop
 > 이전 판(2026-08-21)은 결제 이전 상태 기준이라 상당 부분이 더 이상 맞지 않습니다. 이 문서가 최신입니다.
