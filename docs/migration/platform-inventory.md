@@ -1,6 +1,6 @@
 # DealKey platform inventory for Cloudflare migration
 
-Updated: 2026-11-30. This is a source-code and deployment inventory; it does not inspect or export live customer data.
+Updated: 2026-11-30. This inventory includes a restricted local-only source export. No customer records or image bytes are checked into Git.
 
 ## Hosting and app boundaries
 
@@ -26,6 +26,25 @@ Updated: 2026-11-30. This is a source-code and deployment inventory; it does not
 
 Source of schema inventory: `supabase/migrations/20260819000100_initial_schema.sql` and later migrations. Table names include `profiles`, `roles`, `addresses`, `products`, `product_options`, `product_images`, `inventory`, `product_access_rules`, `referral_campaigns`, `referral_codes`, `referral_relationships`, `promotion_codes`, `promotion_rules`, `carts`, `cart_items`, `orders`, `order_items`, `promotion_redemptions`, `payments`, `shipments`, `refunds`, `commissions`, `commission_settlements`, `admin_audit_logs`, `analytics_events`, and `b2b_leads`.
 
+## Live data volume (2026-11-30, read-only aggregate queries)
+
+The production Supabase project is `ACTIVE_HEALTHY` in Seoul. Exact `count(*)` queries found 998 rows across 29 public tables, plus 6 `auth.users` records and 62 Storage objects totaling 223,780,622 bytes in the `product-images` bucket. The restricted local export and image backup are described below.
+
+| Table | Rows | Table | Rows | Table | Rows |
+|---|---:|---|---:|---|---:|
+| profiles | 6 | roles | 3 | addresses | 3 |
+| products | 14 | product_options | 14 | product_images | 52 |
+| inventory | 14 | product_access_rules | 0 | referral_campaigns | 0 |
+| referral_codes | 3 | referral_relationships | 4 | promotion_codes | 2 |
+| promotion_rules | 2 | carts | 0 | cart_items | 0 |
+| orders | 78 | order_items | 111 | promotion_redemptions | 0 |
+| payments | 5 | shipments | 1 | refunds | 0 |
+| commissions | 5 | commission_settlements | 0 | admin_audit_logs | 208 |
+| analytics_events | 456 | b2b_leads | 0 | store_settings | 1 |
+| product_categories | 7 | home_banners | 9 | | |
+
+The initial table-list API's catalog estimates showed zeros for populated tables; the explicit read-only aggregate query above is the authoritative baseline. A local-only backup was completed under `C:\dev\_private\closedshop-migration` with explicit ACLs limited to the local user, Administrators, and SYSTEM. It contains 29 public table exports (998 rows), minimal Auth identity metadata for 6 users (no password hashes, provider tokens, or credentials), and all 62 public product images (223,780,622 bytes). Each table export and image has a SHA-256 entry in a private backup manifest; all image sizes matched the source Storage metadata. The backup directory is outside Git. A local consistency check found all 6 profile IDs in Auth, zero missing references across the checked foreign-key relationships, and zero payment-to-order amount mismatches. This is a source snapshot, not an imported or production-ready migration.
+
 ## Preview evidence and boundaries
 
 - Customer and admin Workers are deployed as isolated `workers.dev` previews; neither has production bindings or secret values.
@@ -35,10 +54,10 @@ Source of schema inventory: `supabase/migrations/20260819000100_initial_schema.s
 
 ## Required work before production cutover
 
-1. Complete data classification and live row/storage counts without exposing customer/payment fields in logs; define local-only encrypted backup/export handling.
-2. Select Cloudflare data/auth/storage components and implement equivalent owner/admin authorization, database constraints, idempotency, audit and atomic order/payment behavior.
+1. Source export is complete and a local consistency check found no orphan references in the checked relations and no payment-to-order amount mismatches. Import and target-side reconciliation remain.
+2. Select Cloudflare data/auth/storage components and implement equivalent owner/admin authorization, database constraints, idempotency, audit and atomic order/payment behavior. A new APAC D1 database `dealkey-commerce` now exists; its schema is empty. R2 is not enabled in the account yet, and no images have been uploaded.
 3. Build a nonproduction integration environment with synthetic accounts, products, inventory, and payment callbacks. Never attach the production PayDataKR key or production write credentials to the public compatibility previews.
-4. Reconcile all required records and image objects, including orders, payments, refunds and commissions; compare counts, foreign-key/orphan checks, totals, timestamps and IDs before cutover.
+4. Reconcile all 998 public rows, 6 Auth identities, and 62 image objects, including orders, payments, refunds and commissions; compare counts, foreign-key/orphan checks, totals, timestamps and IDs before cutover.
 5. Validate webhooks, duplicate callbacks, refunds, stale-order expiry, stock contention, admin actions, restore procedure, and customer login on the candidate.
 6. Confirm the Cloudflare account that owns the DealKey DNS zone, then cut over one app at a time with a tested rollback path.
 7. Keep both Vercel projects and Supabase project until the production domains and all flows are verified and the agreed observation window has passed.
