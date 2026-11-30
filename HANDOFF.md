@@ -8,6 +8,7 @@
 - 새 프리뷰 `https://dealkey-compatibility-preview.moneypuzzler.workers.dev`에서 홈, `/products`, 대표 상품 상세가 반복 확인 시 모두 HTTP 200을 반환했고, `dealkey-media` 대표 이미지 HEAD는 200 `image/jpeg` 및 ETag를 반환했다. 상품·이미지 경로는 실제 D1/R2 데이터를 읽는다. 프리뷰는 계속 `workers.dev` 비운영 주소이며 `dealkey.co.kr` DNS/도메인은 변경하지 않았다.
 - 런타임 첫 검증에서 상대 import가 기본 Vercel 바인딩 모듈을 선택해 500이 발생했다. Cloudflare 별칭을 사용하는 import로 수정 후 Worker `81bc2bd7-5e57-4da5-9860-2001d0a18373`을 재배포했고, 목록·상세·홈을 재검증했다.
 - `pnpm check` 전체 44개 작업 통과. 기존 Supabase Realtime 의존성의 dynamic-dependency 빌드 경고는 남아 있다.
+- 2026-12-01 읽기 전용 전체 필드 대조: 현재 원본과 `dealkey-commerce` D1 스냅샷의 29개 공개 테이블, 1,006행을 비교해 PK 집합과 정규화된 모든 컬럼 값이 일치했다. 불리언·JSON/배열·숫자·날짜/시간 표현을 정규화했으며 시간은 밀리초 단위로 비교했다. 이 확인은 데이터 적재 정합성만 입증하며 D1 제약조건, Auth 자격 증명, 앱 런타임/권한, 주문·결제 동작은 입증하지 않는다. 전체 스냅샷 DB는 Worker에 연결하지 않은 상태다. 상세는 [`docs/migration/cloudflare-candidate-20261126.md`](docs/migration/cloudflare-candidate-20261126.md) 및 [`docs/migration/platform-inventory.md`](docs/migration/platform-inventory.md).
 - 여전히 이관 후보 단계다. 로그인/Auth, 가입, 회원가/쿠폰, 장바구니·주문·결제/웹훅·환불, 관리자, 주소검색, 이미지 업로드/삭제는 Cloudflare 전환 및 검증이 끝나지 않았다. 기존 Vercel/Supabase 운영을 유지하고 Vercel 프로젝트를 삭제하지 않는다. 현재 Cloudflare 계정에는 `dealkey.co.kr` zone이 없어 도메인 cutover도 불가능하다.
 - 상세 검증·한계: [`docs/migration/cloudflare-candidate-20261126.md`](docs/migration/cloudflare-candidate-20261126.md).
 
