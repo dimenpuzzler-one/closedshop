@@ -17,6 +17,8 @@ export default tseslint.config(
   {
     ignores: [
       '**/node_modules/**',
+      '**/.cloudflare/**',
+      '**/.vinext/**',
       '**/.next/**',
       '**/dist/**',
       '**/.turbo/**',
