@@ -2,6 +2,8 @@
 
 ## Cloudflare 이전 진행 상황 (2026-11-30)
 
+- 2026-11-30 공개 카탈로그 준비: `cloudflare/d1/migrations/0002_public_catalog_views.sql`에 공개 스토어용 읽기 뷰 6개를 추가했다. 활성·비숨김 상품과 온라인가만 보이며 회원가, 옵션가, 재고, 주문/결제/수수료/고객/감사 데이터는 뷰에 노출하지 않는다. 빈 로컬 D1에서 기준 스키마와 두 migration을 적용하고 여섯 뷰의 SQL 정의를 확인했다. 원격 D1 적용, Worker 바인딩, 앱의 D1 읽기 전환은 아직 하지 않았다.
+
 - 격리된 후보 브랜치 `codex/cloudflare-dealkey`에서 고객몰과 관리자를 별도 Cloudflare Worker 프리뷰로 배포했다. 고객몰 프리뷰는 `https://dealkey-web-migration-dealkey-compatibility-preview.moneypuzzler.workers.dev`, 관리자 프리뷰는 `https://dealkey-admin-migration-dealkey-admin-compatibility-preview.moneypuzzler.workers.dev`이다. 모두 `workers.dev` 비색인 프리뷰이며 운영 도메인/DNS는 변경하지 않았다.
 - 고객 홈/상품/로그인/체크아웃 및 관리자 로그인 GET은 200. 관리자 상품 API는 production 비밀값이 없어 503으로 fail-closed 동작했다. 주문 API GET은 허용되지 않아 405였다. 실제 주문/결제/API 쓰기, Supabase 변경, 고객 통지는 없었다.
 - Cloudflare 로그인 계정에서 `dealkey.co.kr` zone은 확인되지 않았다. 현재 프리뷰는 UI/런타임 호환성 확인에 한정되며, Supabase Auth/Postgres/Storage, PayDataKR, 주소검색, 주문·정산 등은 여전히 Vercel/Supabase 운영 의존성이다. 이관 완료 또는 Vercel 삭제로 간주하지 않는다.
