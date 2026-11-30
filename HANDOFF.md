@@ -2,6 +2,8 @@
 
 ## Cloudflare 이전 진행 상황 (2026-11-30)
 
+- **2026-12-01 원본 최신성 재확인:** 읽기 전용 Supabase 집계에서 29개 public 테이블 1,008행을 확인했다. `dealkey-commerce` D1 스냅샷은 이전 1,006행에서 분석 이벤트 2건이 빠져 있어, 두 행을 ID 충돌 시 건너뛰는 방식으로 보충했다. 변경된 행은 제한 ACL의 `C:\dev\_private\closedshop-migration\delta-analytics-events-20261201.sql`에 보관했다. D1에서 29개 테이블별 건수가 원본과 일치하고, 추가한 두 이벤트의 모든 필드 비교 불일치가 없으며, 7개 `updated_at` 테이블의 최신 시각도 일치한다. 이는 스냅샷 데이터 최신성 확인이며 앱 연결/제약조건/RLS/결제 동작 검증이나 운영 cutover는 아니다. D1은 Worker에 여전히 바인딩되지 않았다.
+
 - 2026-12-01 공개 카탈로그 재동기화 안전성을 보완했다. 기존 D1 projection을 먼저 지우던 동작을 제거하고 ID 기준 upsert 후 모든 원본 데이터를 쓴 다음 비공개/삭제된 항목을 정리하도록 바꿨다. 재시도 시 중복이 생기지 않으며, 실행 중간에 중단돼도 시작 단계에서 프리뷰 카탈로그가 비워지지 않는다. 이 변경은 동기화 스크립트만 수정하며 운영 DB/배포는 실행하지 않았다.
 
 - 고객몰 후보 브랜치 `codex/cloudflare-dealkey`의 `dealkey-compatibility-preview` Worker는 공개 카탈로그를 격리된 APAC D1 `dealkey-public-catalog`에서 읽는다. 활성·비숨김 공개 상품 11개와 옵션 11개, 이미지 44개, 카테고리 7개, 설정 1개, 배너 9개만 공개 projection에 적재했다. 원본 commerce snapshot DB는 Worker에 연결하지 않았고 회원가·재고·주문·결제·수수료·고객·감사 데이터도 projection에 넣지 않았다.

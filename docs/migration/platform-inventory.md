@@ -47,6 +47,8 @@ The initial table-list API's catalog estimates showed zeros for populated tables
 
 ## Preview evidence and boundaries
 
+- 2026-12-01 freshness refresh: source Supabase and unbound D1 both contain 1,008 rows across the 29 public tables after an append-only import of two newer analytics events. All per-table counts match; the two imported rows were field-compared and seven mutable-table `updated_at` maxima match. The remaining 29-table full-column audit is still the 2026-12-01 prior snapshot audit; same-count field changes in tables without reliable update timestamps are not ruled out by this refresh.
+
 - Customer and admin Workers are deployed as isolated `workers.dev` previews; neither has production bindings or secret values.
 - Customer home, product listing, login, checkout, and admin login return 200. Admin product API returns 503 without app/Supabase environment; order API GET returns 405 because that route does not accept GET. These checks establish only preview reachability and fail-closed behavior.
 - A limited secret-signature scan of built Worker bundles and static assets found no common OpenAI key, Supabase secret key, PEM private-key, or JWT-shaped matches. This is not a complete content or privacy audit.
