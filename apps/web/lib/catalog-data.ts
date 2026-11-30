@@ -4,6 +4,7 @@ import { createServiceRoleSupabaseClient, getProductImageUrl, resolveRuntimeMode
 import { findValidReferralCode } from '@closed-commerce/referral';
 import type { Product, ProductImage } from '@closed-commerce/types';
 import { createServerAppClient, getRequestUser } from '@/lib/supabase-server';
+import { loadPublicCatalog, loadPublicCategoryTree } from '@/lib/cloudflare/public-catalog';
 
 type ProductRow = {
   id: string;
@@ -30,6 +31,10 @@ const PRODUCT_COLUMNS =
 
 function isSupabaseMode() {
   return resolveRuntimeMode({ requireServiceRole: false }) === 'supabase';
+}
+
+function isCloudflareCatalogMode() {
+  return process.env.DEALKEY_PUBLIC_CATALOG === '1';
 }
 
 function hasServiceRole() {
@@ -192,6 +197,13 @@ export interface CatalogResult extends CatalogAccess {
 }
 
 export async function loadVisibleCatalog(referralCode?: string, category?: string): Promise<CatalogResult> {
+  if (isCloudflareCatalogMode()) {
+    return {
+      products: await loadPublicCatalog(category, undefined, 'thumbnail'),
+      authenticated: false,
+      priceVisible: false,
+    };
+  }
   if (!isSupabaseMode()) {
     // 데모에서도 운영과 같은 규칙을 따른다: 상품·온라인가는 보이고, 회원가만 추천 코드로 갈린다.
     // 예전에는 코드가 없으면 referral 상품이 통째로 걸러져 홈이 "상품 없음"으로 보였다.
@@ -225,6 +237,10 @@ export async function loadVisibleCatalog(referralCode?: string, category?: strin
  * 예전에는 전체 카탈로그를 불러와 JS에서 find했다. 상품이 늘면 조회 한 번마다 전체 스캔이 된다.
  */
 export async function loadProductBySlug(slug: string, referralCode?: string): Promise<CatalogAccess & { product?: Product }> {
+  if (isCloudflareCatalogMode()) {
+    const [product] = await loadPublicCatalog(undefined, slug, 'all');
+    return { product, authenticated: false, priceVisible: false };
+  }
   if (!isSupabaseMode()) {
     const valid = referralCode ? findValidReferralCode(DEMO_REFERRAL_CODES, referralCode) : undefined;
     const priceVisible = Boolean(valid);
@@ -261,6 +277,7 @@ export interface CategoryGroup {
  * 딜키는 검색 노출을 막는 폐쇄몰이라 같은 깊이가 필요하지 않다.
  */
 export async function loadCategoryTree(): Promise<CategoryGroup[]> {
+  if (isCloudflareCatalogMode()) return loadPublicCategoryTree();
   if (!isSupabaseMode()) {
     return [{ name: '전체', children: [...new Set(DEMO_PRODUCTS.map((product) => product.category))] }];
   }

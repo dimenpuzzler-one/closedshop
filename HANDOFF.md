@@ -2,11 +2,11 @@
 
 ## Cloudflare 이전 진행 상황 (2026-11-30)
 
-- 2026-11-30 공개 카탈로그 준비: `cloudflare/d1/migrations/0002_public_catalog_views.sql`에 공개 스토어용 읽기 뷰 6개를 추가했다. 활성·비숨김 상품과 온라인가만 보이며 회원가, 옵션가, 재고, 주문/결제/수수료/고객/감사 데이터는 뷰에 노출하지 않는다. 빈 로컬 D1에서 기준 스키마와 두 migration을 적용하고 여섯 뷰의 SQL 정의를 확인했다. 원격 D1 적용, Worker 바인딩, 앱의 D1 읽기 전환은 아직 하지 않았다.
-
-- 격리된 후보 브랜치 `codex/cloudflare-dealkey`에서 고객몰과 관리자를 별도 Cloudflare Worker 프리뷰로 배포했다. 고객몰 프리뷰는 `https://dealkey-web-migration-dealkey-compatibility-preview.moneypuzzler.workers.dev`, 관리자 프리뷰는 `https://dealkey-admin-migration-dealkey-admin-compatibility-preview.moneypuzzler.workers.dev`이다. 모두 `workers.dev` 비색인 프리뷰이며 운영 도메인/DNS는 변경하지 않았다.
-- 고객 홈/상품/로그인/체크아웃 및 관리자 로그인 GET은 200. 관리자 상품 API는 production 비밀값이 없어 503으로 fail-closed 동작했다. 주문 API GET은 허용되지 않아 405였다. 실제 주문/결제/API 쓰기, Supabase 변경, 고객 통지는 없었다.
-- Cloudflare 로그인 계정에서 `dealkey.co.kr` zone은 확인되지 않았다. 현재 프리뷰는 UI/런타임 호환성 확인에 한정되며, Supabase Auth/Postgres/Storage, PayDataKR, 주소검색, 주문·정산 등은 여전히 Vercel/Supabase 운영 의존성이다. 이관 완료 또는 Vercel 삭제로 간주하지 않는다.
+- 고객몰 후보 브랜치 `codex/cloudflare-dealkey`의 `dealkey-compatibility-preview` Worker는 공개 카탈로그를 격리된 APAC D1 `dealkey-public-catalog`에서 읽는다. 활성·비숨김 공개 상품 11개와 옵션 11개, 이미지 44개, 카테고리 7개, 설정 1개, 배너 9개만 공개 projection에 적재했다. 원본 commerce snapshot DB는 Worker에 연결하지 않았고 회원가·재고·주문·결제·수수료·고객·감사 데이터도 projection에 넣지 않았다.
+- 새 프리뷰 `https://dealkey-compatibility-preview.moneypuzzler.workers.dev`에서 홈, `/products`, 대표 상품 상세가 반복 확인 시 모두 HTTP 200을 반환했고, `dealkey-media` 대표 이미지 HEAD는 200 `image/jpeg` 및 ETag를 반환했다. 상품·이미지 경로는 실제 D1/R2 데이터를 읽는다. 프리뷰는 계속 `workers.dev` 비운영 주소이며 `dealkey.co.kr` DNS/도메인은 변경하지 않았다.
+- 런타임 첫 검증에서 상대 import가 기본 Vercel 바인딩 모듈을 선택해 500이 발생했다. Cloudflare 별칭을 사용하는 import로 수정 후 Worker `81bc2bd7-5e57-4da5-9860-2001d0a18373`을 재배포했고, 목록·상세·홈을 재검증했다.
+- `pnpm check` 전체 44개 작업 통과. 기존 Supabase Realtime 의존성의 dynamic-dependency 빌드 경고는 남아 있다.
+- 여전히 이관 후보 단계다. 로그인/Auth, 가입, 회원가/쿠폰, 장바구니·주문·결제/웹훅·환불, 관리자, 주소검색, 이미지 업로드/삭제는 Cloudflare 전환 및 검증이 끝나지 않았다. 기존 Vercel/Supabase 운영을 유지하고 Vercel 프로젝트를 삭제하지 않는다. 현재 Cloudflare 계정에는 `dealkey.co.kr` zone이 없어 도메인 cutover도 불가능하다.
 - 상세 검증·한계: [`docs/migration/cloudflare-candidate-20261126.md`](docs/migration/cloudflare-candidate-20261126.md).
 
 ---

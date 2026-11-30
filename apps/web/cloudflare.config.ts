@@ -10,5 +10,7 @@ export default defineConfig({ worker: defineWorker({
   env: {
     ASSETS: bindings.assets(),
     NEXT_PUBLIC_PRODUCT_IMAGE_BASE_URL: bindings.text('https://dealkey-media.moneypuzzler.workers.dev'),
+    DEALKEY_PUBLIC_CATALOG: bindings.text('1'),
+    CATALOG_DB: bindings.d1({ name: 'dealkey-public-catalog' }),
   },
 }) });
