@@ -174,6 +174,20 @@ export interface AdminHomeBanner {
 /** 고객 홈과 같은 활성 카테고리 순서를 관리자 미리보기에 사용한다. */
 export async function loadHomeCategoryNames(): Promise<{ source: AdminDataSource; categories: string[] }> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const { results } = await gate.database.prepare('SELECT id, name, parent_id FROM product_categories WHERE is_active = 1 ORDER BY sort_order, name').all<{ id: string; name: string; parent_id: string | null }>();
+      const parents = results.filter((row) => !row.parent_id);
+      const grouped = parents.flatMap((parent) => {
+        const children = results.filter((row) => row.parent_id === parent.id).map((row) => row.name);
+        return children.length ? children : [parent.name];
+      });
+      const claimed = new Set(grouped);
+      return { source: 'cloudflare', categories: [...grouped, ...results.filter((row) => row.parent_id && !claimed.has(row.name)).map((row) => row.name)] };
+    } catch {
+      return { source: 'unavailable', categories: [] };
+    }
+  }
   if (gate.source !== 'supabase') {
     return {
       source: gate.source,
@@ -241,6 +255,28 @@ export interface CategoryGroup {
 /** 카테고리 목록과 각 카테고리에 붙은 상품 수. 상품 수는 삭제 가능 여부 판단에 쓴다. */
 export async function loadCategories(): Promise<{ source: AdminDataSource; categories: AdminCategory[] }> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const [{ results: rows }, { results: products }] = await Promise.all([
+        gate.database.prepare('SELECT id, name, parent_id, sort_order FROM product_categories ORDER BY sort_order, name').all<{ id: string; name: string; parent_id: string | null; sort_order: number }>(),
+        gate.database.prepare('SELECT category FROM products').all<{ category: string }>(),
+      ]);
+      const counts = new Map<string, number>();
+      products.forEach((product) => counts.set(product.category, (counts.get(product.category) ?? 0) + 1));
+      const nameById = new Map(rows.map((row) => [row.id, row.name]));
+      return {
+        source: 'cloudflare',
+        categories: rows.map((row) => ({
+          name: row.name,
+          sortOrder: row.sort_order,
+          productCount: counts.get(row.name) ?? 0,
+          parentName: row.parent_id ? nameById.get(row.parent_id) ?? null : null,
+        })),
+      };
+    } catch {
+      return { source: 'unavailable', categories: [] };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, categories: [] };
   const client = gate.client;
   const [{ data: rows, error }, { data: products }] = await Promise.all([

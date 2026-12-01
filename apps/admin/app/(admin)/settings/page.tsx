@@ -12,14 +12,16 @@ export default async function AdminSettingsPage() {
           <h1>운영 설정</h1>
           <p className="muted">배송비와 상품 카테고리를 관리합니다. 홈 배너는 “홈페이지 꾸미기”에서 바꿉니다.</p>
         </div>
-        <span className={`badge ${settings.source === 'supabase' ? 'badge-success' : 'badge-warning'}`}>{settings.source}</span>
+        <span className={`badge ${settings.source === 'supabase' || settings.source === 'cloudflare' ? 'badge-success' : 'badge-warning'}`}>{settings.source}</span>
       </div>
 
-      {settings.source !== 'supabase' ? (
-        <div className="admin-note">Supabase 환경변수가 설정되면 실제 값이 표시되고 저장됩니다.</div>
+      {settings.source === 'unavailable' || settings.source === 'demo' ? (
+        <div className="admin-note">현재 운영 데이터에 연결되지 않았습니다.</div>
+      ) : settings.source === 'cloudflare' ? (
+        <div className="admin-note">카테고리는 Cloudflare D1에서 관리합니다. 배송 설정 이전은 진행 중입니다.</div>
       ) : null}
 
-      <ShippingSettingsForm settings={settings} />
+      <ShippingSettingsForm settings={settings} editable={settings.source === 'supabase'} />
       <CategorySettingsForm categories={categoryResult.categories} />
     </>
   );

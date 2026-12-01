@@ -86,7 +86,7 @@ function textOf(form: FormData, key: string) {
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
-export function ShippingSettingsForm({ settings }: { settings: AdminStoreSettings }) {
+export function ShippingSettingsForm({ settings, editable = true }: { settings: AdminStoreSettings; editable?: boolean }) {
   const save = useSave();
   const [preview, setPreview] = useState({
     carton: settings.shippingCartonQuantity,
@@ -133,6 +133,7 @@ export function ShippingSettingsForm({ settings }: { settings: AdminStoreSetting
               min="1"
               name="shippingCartonQuantity"
               defaultValue={settings.shippingCartonQuantity}
+              disabled={!editable}
               onChange={(event) => setPreview((current) => ({ ...current, carton: Number(event.target.value) || 1 }))}
               required
             />
@@ -146,6 +147,7 @@ export function ShippingSettingsForm({ settings }: { settings: AdminStoreSetting
               min="0"
               name="shippingFeePerCarton"
               defaultValue={settings.shippingFeePerCarton}
+              disabled={!editable}
               onChange={(event) => setPreview((current) => ({ ...current, fee: Number(event.target.value) || 0 }))}
               required
             />
@@ -160,12 +162,13 @@ export function ShippingSettingsForm({ settings }: { settings: AdminStoreSetting
               name="freeShippingThreshold"
               defaultValue={settings.freeShippingThreshold ?? ''}
               placeholder="비워두면 무료배송 없음"
+              disabled={!editable}
             />
             <span className="field-hint">비워두면 금액과 관계없이 항상 배송비를 받습니다.</span>
           </label>
           <label className="field">
             <span className="field-label">배송 마감 시간</span>
-            <input className="input" type="time" name="shippingCutoffTime" defaultValue={settings.shippingCutoffTime} required />
+            <input className="input" type="time" name="shippingCutoffTime" defaultValue={settings.shippingCutoffTime} required disabled={!editable} />
             <span className="field-hint">이 시간은 고객몰에도 그대로 안내됩니다.</span>
           </label>
         </div>
@@ -181,7 +184,8 @@ export function ShippingSettingsForm({ settings }: { settings: AdminStoreSetting
           </div>
         </div>
 
-        <button className="button button-primary" disabled={save.busy}>{save.busy ? '저장 중…' : '배송 설정 저장'}</button>
+        <button className="button button-primary" disabled={!editable || save.busy}>{save.busy ? '저장 중…' : '배송 설정 저장'}</button>
+        {!editable ? <p className="muted">배송 설정 Cloudflare 저장 경로는 아직 준비 중입니다.</p> : null}
         <Feedback error={save.error} message={save.message} />
       </form>
     </section>
