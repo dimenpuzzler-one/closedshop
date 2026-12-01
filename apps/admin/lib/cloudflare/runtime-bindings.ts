@@ -1,8 +1,9 @@
-import type { D1Database, RateLimiter } from './d1-types';
+import type { D1Database, ProductImagesBucket, RateLimiter } from './d1-types';
 
 export interface AdminAuthBindings {
   authDatabase: D1Database;
   commerceDatabase: D1Database;
+  productImages: ProductImagesBucket;
   baseURL: string;
   supabaseAuthURL: string;
   authSecret: string;

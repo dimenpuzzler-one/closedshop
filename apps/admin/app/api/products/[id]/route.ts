@@ -163,7 +163,7 @@ const patchCloudflare = withCloudflareAdminParams<{ id: string }>(
 
 export const PATCH = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1' ? patchCloudflare : patchSupabase;
 
-export const DELETE = withAdminParams<{ id: string }>(
+const deleteSupabase = withAdminParams<{ id: string }>(
   'admin.products.delete',
   async ({ requestId, client, userId }, _request, { id }) => {
     const { data: product, error: readError } = await client.from('products').select('id, slug, name, status').eq('id', id).maybeSingle();
@@ -208,3 +208,38 @@ export const DELETE = withAdminParams<{ id: string }>(
   },
   { demo: (requestId) => demoResponse(requestId, { message: '상품 삭제가 처리되었습니다.' }) },
 );
+
+const deleteCloudflare = withCloudflareAdminParams<{ id: string }>(
+  'admin.products.delete.cloudflare',
+  async ({ requestId, database, productImages, userId }, _request, { id }) => {
+    const product = await database.prepare('SELECT id, slug, name, status FROM products WHERE id = ? LIMIT 1').bind(id).first<{ id: string; slug: string; name: string; status: string }>();
+    if (!product) throw new ApiError(404, `상품을 찾을 수 없습니다: ${id}`, 'product_not_found');
+    const orderCount = await database.prepare('SELECT COUNT(*) AS count FROM order_items WHERE product_id = ?').bind(id).first<{ count: number }>();
+    if ((orderCount?.count ?? 0) > 0) {
+      throw new ApiError(409, `"${product.name}"은 주문 이력이 ${orderCount?.count}건 있어 삭제할 수 없습니다. 판매를 멈추려면 상태를 "판매 중지"로 바꿔 주세요.`, 'product_has_orders');
+    }
+    const { results: images } = await database.prepare('SELECT storage_path FROM product_images WHERE product_id = ?').bind(id).all<{ storage_path: string }>();
+    const now = new Date().toISOString();
+    await database.batch([
+      database.prepare('DELETE FROM products WHERE id = ?').bind(id),
+      database.prepare('INSERT INTO admin_audit_logs (id, actor_user_id, action, entity_type, entity_id, before_data, after_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(randomUUID(), userId, 'product_deleted', 'product', id, JSON.stringify(product), JSON.stringify({ imageCount: images.length, requestId }), now),
+    ]);
+    let imageCleanupPending = false;
+    if (images.length) {
+      try {
+        await productImages.delete(images.map((image) => image.storage_path));
+      } catch (error) {
+        imageCleanupPending = true;
+        logServerError('admin.products.delete.cloudflare', requestId, error, { stage: 'r2_cleanup', productId: id, imageCount: images.length });
+      }
+    }
+    return NextResponse.json({
+      message: imageCleanupPending ? `"${product.name}" 상품은 삭제했지만 이미지 정리가 완료되지 않았습니다.` : `"${product.name}" 상품이 삭제되었습니다.`,
+      imageCleanupPending,
+      requestId,
+    });
+  },
+);
+
+export const DELETE = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1' ? deleteCloudflare : deleteSupabase;

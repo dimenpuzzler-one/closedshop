@@ -15,6 +15,7 @@ type ApiPayload = {
   code?: string;
   requestId?: string;
   uploads?: PreparedUpload[];
+  uploadMode?: 'worker' | 'signed';
 };
 
 type ImageDimensions = { width: number; height: number };
@@ -29,7 +30,7 @@ export interface UploadEntry {
 
 type PreparedUpload = {
   path: string;
-  token: string;
+  token?: string;
   sortOrder: number;
   width: number;
   height: number;
@@ -122,21 +123,36 @@ export async function uploadProductImages(productId: string, entries: UploadEntr
   const uploads = preparedPayload.uploads ?? [];
   if (uploads.length !== files.length) throw new Error('서버가 이미지 업로드 위치를 모두 만들지 못했습니다.');
 
-  const storage = createBrowserSupabaseClient().storage.from(IMAGE_BUCKET);
   try {
-    // A small concurrency window keeps mobile uploads reliable without making a
-    // long PDP wait for every image serially.
-    for (let start = 0; start < uploads.length; start += 3) {
-      await Promise.all(uploads.slice(start, start + 3).map(async (upload, offset) => {
-        const file = files[start + offset];
-        if (!file) throw new Error('업로드할 파일 순서가 맞지 않습니다.');
-        const { error } = await storage.uploadToSignedUrl(upload.path, upload.token, file, {
-          contentType: file.type,
-          cacheControl: '31536000',
-          upsert: false,
-        });
-        if (error) throw new Error(`"${file.name}" 업로드 실패: ${error.message}`);
-      }));
+    if (preparedPayload.uploadMode === 'worker') {
+      for (let index = 0; index < uploads.length; index += 1) {
+        const upload = uploads[index];
+        const file = files[index];
+        if (!upload || !file) throw new Error('업로드할 파일 순서가 맞지 않습니다.');
+        const body = new FormData();
+        body.set('path', upload.path);
+        body.set('file', file);
+        const response = await fetch(`/api/products/${productId}/images/upload`, { method: 'POST', body });
+        const payload = await readApiResponse(response);
+        if (!response.ok) throw apiError(response, payload);
+      }
+    } else if (preparedPayload.uploadMode === 'signed') {
+      const storage = createBrowserSupabaseClient().storage.from(IMAGE_BUCKET);
+      // A small concurrency window keeps Supabase uploads reliable.
+      for (let start = 0; start < uploads.length; start += 3) {
+        await Promise.all(uploads.slice(start, start + 3).map(async (upload, offset) => {
+          const file = files[start + offset];
+          if (!file || !upload.token) throw new Error('업로드할 파일 순서가 맞지 않습니다.');
+          const { error } = await storage.uploadToSignedUrl(upload.path, upload.token, file, {
+            contentType: file.type,
+            cacheControl: '31536000',
+            upsert: false,
+          });
+          if (error) throw new Error(`"${file.name}" 업로드 실패: ${error.message}`);
+        }));
+      }
+    } else {
+      throw new Error('이미지 업로드 경로를 확인하지 못했습니다.');
     }
 
     const completeResponse = await fetch(`/api/products/${productId}/images`, {

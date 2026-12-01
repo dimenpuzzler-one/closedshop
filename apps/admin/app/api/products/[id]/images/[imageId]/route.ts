@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { logServerError } from '@closed-commerce/observability';
-import { ApiError, demoResponse, failFromSupabase, withAdminParams } from '@/lib/route-handler';
+import { randomUUID } from 'node:crypto';
+import { ApiError, demoResponse, failFromSupabase, withAdminParams, withCloudflareAdminParams } from '@/lib/route-handler';
 
 const IMAGE_BUCKET = 'product-images';
 
 /** 사진 한 장 삭제. Storage 파일도 함께 지운다. */
-export const DELETE = withAdminParams<{ id: string; imageId: string }>(
+const deleteSupabase = withAdminParams<{ id: string; imageId: string }>(
   'admin.products.images.delete',
   async ({ requestId, client, userId }, _request, { id, imageId }) => {
     const { data: image, error: readError } = await client
@@ -37,7 +38,7 @@ export const DELETE = withAdminParams<{ id: string; imageId: string }>(
 );
 
 /** 이 사진을 대표 이미지(썸네일)로 지정한다. sort_order 0이 썸네일이다. */
-export const PATCH = withAdminParams<{ id: string; imageId: string }>(
+const patchSupabase = withAdminParams<{ id: string; imageId: string }>(
   'admin.products.images.thumbnail',
   async ({ requestId, client, userId }, _request, { id, imageId }) => {
     const { data: images, error: readError } = await client
@@ -73,3 +74,47 @@ export const PATCH = withAdminParams<{ id: string; imageId: string }>(
   },
   { demo: (requestId) => demoResponse(requestId, { message: '대표 사진이 변경되었습니다.' }) },
 );
+
+const deleteCloudflare = withCloudflareAdminParams<{ id: string; imageId: string }>(
+  'admin.products.images.delete.cloudflare',
+  async ({ requestId, database, productImages, userId }, _request, { id, imageId }) => {
+    const image = await database.prepare('SELECT id, product_id, storage_path FROM product_images WHERE id = ? LIMIT 1').bind(imageId).first<{ id: string; product_id: string; storage_path: string }>();
+    if (!image || image.product_id !== id) throw new ApiError(404, '해당 상품의 사진을 찾을 수 없습니다.', 'image_not_found');
+    const now = new Date().toISOString();
+    await database.batch([
+      database.prepare('DELETE FROM product_images WHERE id = ?').bind(imageId),
+      database.prepare('INSERT INTO admin_audit_logs (id, actor_user_id, action, entity_type, entity_id, before_data, after_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(randomUUID(), userId, 'product_image_deleted', 'product', id, JSON.stringify({ imageId, storagePath: image.storage_path }), JSON.stringify({ requestId }), now),
+    ]);
+    let cleanupPending = false;
+    try {
+      await productImages.delete(image.storage_path);
+    } catch (error) {
+      cleanupPending = true;
+      logServerError('admin.products.images.delete.cloudflare', requestId, error, { stage: 'r2_cleanup', imageId });
+    }
+    return NextResponse.json({ message: cleanupPending ? '사진 정보는 삭제했지만 R2 파일 정리가 완료되지 않았습니다.' : '사진을 삭제했습니다.', cleanupPending, requestId });
+  },
+);
+
+const patchCloudflare = withCloudflareAdminParams<{ id: string; imageId: string }>(
+  'admin.products.images.thumbnail.cloudflare',
+  async ({ requestId, database, userId }, _request, { id, imageId }) => {
+    const { results: images } = await database.prepare('SELECT id, sort_order FROM product_images WHERE product_id = ? ORDER BY sort_order').bind(id).all<{ id: string; sort_order: number }>();
+    const target = images.find((image) => image.id === imageId);
+    if (!target) throw new ApiError(404, '해당 상품의 사진을 찾을 수 없습니다.', 'image_not_found');
+    const reordered = [{ id: imageId, sort_order: 0 }, ...images.filter((image) => image.id !== imageId).map((image, index) => ({ id: image.id, sort_order: index + 1 }))];
+    const now = new Date().toISOString();
+    await database.batch([
+      database.prepare('UPDATE product_images SET sort_order = sort_order + (SELECT COALESCE(MAX(sort_order), 0) + COUNT(*) + 1 FROM product_images WHERE product_id = ?) WHERE product_id = ?').bind(id, id),
+      ...reordered.map((image) => database.prepare('UPDATE product_images SET sort_order = ?, role = CASE WHEN id = ? THEN ? ELSE role END WHERE id = ?').bind(image.sort_order, imageId, 'thumbnail', image.id)),
+      database.prepare('INSERT INTO admin_audit_logs (id, actor_user_id, action, entity_type, entity_id, after_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(randomUUID(), userId, 'product_thumbnail_changed', 'product', id, JSON.stringify({ imageId, requestId }), now),
+    ]);
+    return NextResponse.json({ message: '대표 사진을 변경했습니다.', requestId });
+  },
+);
+
+const useCloudflare = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1';
+export const DELETE = useCloudflare ? deleteCloudflare : deleteSupabase;
+export const PATCH = useCloudflare ? patchCloudflare : patchSupabase;

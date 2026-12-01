@@ -18,6 +18,7 @@ export default defineConfig({ worker: defineWorker({
     SUPABASE_AUTH_PUBLISHABLE_KEY: bindings.secret(),
     AUTH_DB: bindings.d1({ name: 'dealkey-auth-preview' }),
     COMMERCE_DB: bindings.d1({ name: 'dealkey-commerce' }),
+    PRODUCT_IMAGES: bindings.r2({ name: 'dealkey-product-images' }),
     ADMIN_LOGIN_RATE_LIMITER: bindings.rateLimit({
       namespace: '641047',
       simple: { limit: 12, period: 60 },

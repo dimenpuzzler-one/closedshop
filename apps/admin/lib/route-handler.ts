@@ -3,6 +3,7 @@ import { apiErrorBody, logServerError, logServerEvent, newRequestId } from '@clo
 import type { AppSupabaseClient } from '@closed-commerce/db';
 import { getAdminContext } from '@/lib/admin-auth';
 import { getAdminAuthBindings } from '@/lib/cloudflare/runtime-bindings';
+import type { ProductImagesBucket } from '@/lib/cloudflare/d1-types';
 
 /**
  * 관리자 API 8개가 모두 같은 4줄(파싱 → 컨텍스트 → demo 분기 → 권한 분기)을
@@ -98,7 +99,7 @@ export function withAdminParams<P extends Record<string, string>>(
 /** D1-backed mutation wrapper for routes ported to the isolated Cloudflare admin candidate. */
 export function withCloudflareAdmin(
   scope: string,
-  handler: (context: { requestId: string; database: import('@/lib/cloudflare/d1-types').D1Database; userId: string }, request: Request) => Promise<NextResponse>,
+  handler: (context: { requestId: string; database: import('@/lib/cloudflare/d1-types').D1Database; productImages: ProductImagesBucket; userId: string }, request: Request) => Promise<NextResponse>,
 ) {
   return async function route(request: Request): Promise<NextResponse> {
     const requestId = newRequestId();
@@ -109,7 +110,8 @@ export function withCloudflareAdmin(
         return jsonError(requestId, status, context.mode === 'unauthorized' ? context.message : 'Cloudflare 관리자 API를 사용할 수 없습니다.', { code: context.mode });
       }
       logServerEvent(scope, requestId, { stage: 'start', userId: context.userId });
-      return await handler({ requestId, database: getAdminAuthBindings().commerceDatabase, userId: context.userId }, request);
+      const bindings = getAdminAuthBindings();
+      return await handler({ requestId, database: bindings.commerceDatabase, productImages: bindings.productImages, userId: context.userId }, request);
     } catch (error) {
       if (error instanceof ApiError) {
         logServerError(scope, requestId, error, { stage: 'handled', status: error.status, code: error.code });
@@ -123,7 +125,7 @@ export function withCloudflareAdmin(
 
 export function withCloudflareAdminParams<P extends Record<string, string>>(
   scope: string,
-  handler: (context: { requestId: string; database: import('@/lib/cloudflare/d1-types').D1Database; userId: string }, request: Request, params: P) => Promise<NextResponse>,
+  handler: (context: { requestId: string; database: import('@/lib/cloudflare/d1-types').D1Database; productImages: ProductImagesBucket; userId: string }, request: Request, params: P) => Promise<NextResponse>,
 ) {
   return async function route(request: Request, segment: { params: Promise<P> }): Promise<NextResponse> {
     const requestId = newRequestId();
@@ -134,7 +136,8 @@ export function withCloudflareAdminParams<P extends Record<string, string>>(
         return jsonError(requestId, status, context.mode === 'unauthorized' ? context.message : 'Cloudflare 관리자 API를 사용할 수 없습니다.', { code: context.mode });
       }
       logServerEvent(scope, requestId, { stage: 'start', userId: context.userId });
-      return await handler({ requestId, database: getAdminAuthBindings().commerceDatabase, userId: context.userId }, request, await segment.params);
+      const bindings = getAdminAuthBindings();
+      return await handler({ requestId, database: bindings.commerceDatabase, productImages: bindings.productImages, userId: context.userId }, request, await segment.params);
     } catch (error) {
       if (error instanceof ApiError) {
         logServerError(scope, requestId, error, { stage: 'handled', status: error.status, code: error.code });

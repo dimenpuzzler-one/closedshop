@@ -19,12 +19,12 @@ export default async function AdminProductsPage() {
       {result.source === 'unavailable' || result.source === 'demo' ? (
         <div className="admin-note">현재 운영 상품 데이터에 연결되지 않았습니다.</div>
       ) : result.source === 'cloudflare' ? (
-        <div className="admin-note">상품 데이터는 Cloudflare D1에서 읽습니다. 이미지 없는 상품 등록과 상품 필드 수정이 가능하며 삭제·이미지 관리는 이전 중입니다.</div>
+        <div className="admin-note">상품 데이터는 Cloudflare D1에서 읽습니다. 상품 등록·수정이 가능하며 이미지와 삭제 관리는 이전 중입니다.</div>
       ) : null}
 
-      <ProductTable products={result.products} editable={result.source === 'supabase' || result.source === 'cloudflare'} canDelete={result.source === 'supabase'} categories={categories} />
+      <ProductTable products={result.products} editable={result.source === 'supabase' || result.source === 'cloudflare'} canDelete={result.source === 'supabase' || result.source === 'cloudflare'} categories={categories} />
 
-      {result.source === 'supabase' || result.source === 'cloudflare' ? <ProductCreateForm categories={categories} allowImages={result.source === 'supabase'} /> : null}
+      {result.source === 'supabase' || result.source === 'cloudflare' ? <ProductCreateForm categories={categories} allowImages /> : null}
       <div className="admin-section admin-note">
         목록의 “삭제” 버튼으로 상품을 정리할 수 있습니다. 주문 이력이 있는 상품은 삭제되지 않으니 판매 상태를 “판매 중지”로 바꾸세요.
         공개 검색을 막아야 하는 상품은 노출 대상을 “추천 회원 전용” 또는 “비공개”로 두면 됩니다.

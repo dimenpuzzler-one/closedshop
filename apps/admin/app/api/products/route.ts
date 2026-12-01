@@ -298,9 +298,9 @@ const postSupabase = withAdmin(
   { demo: (requestId) => demoResponse(requestId, { message: '상품 등록이 처리되었습니다.', productId: `demo-${requestId}` }) },
 );
 
-const postCloudflare = withCloudflareAdmin('admin.products.create.cloudflare', async ({ requestId, database, userId }, request) => {
+const postCloudflare = withCloudflareAdmin('admin.products.create.cloudflare', async ({ requestId, database, productImages, userId }, request) => {
   const { values, images } = await parseRequest(request);
-  if (images.length) throw new ApiError(503, 'R2 이미지 업로드 경로가 준비되면 이미지를 포함한 상품 등록을 사용할 수 있습니다.', 'product_image_upload_pending');
+  const totalBytes = assertImagesAreUploadable(images);
 
   const shippingMode = values.shippingMode === 'free'
     ? 'free'
@@ -333,7 +333,13 @@ const postCloudflare = withCloudflareAdmin('admin.products.create.cloudflare', a
   const optionId = randomUUID();
   const now = new Date().toISOString();
   const product = parsed.data;
+  const uploadedImages: { id: string; storagePath: string; sortOrder: number; role: 'thumbnail' | 'detail'; file: File }[] = [];
   try {
+    for (const image of images) {
+      const storagePath = `${id}/${String(image.sortOrder).padStart(2, '0')}-${randomUUID()}.${extensionFor(image.file.type)}`;
+      await productImages.put(storagePath, new Uint8Array(await image.file.arrayBuffer()), { httpMetadata: { contentType: image.file.type } });
+      uploadedImages.push({ id: randomUUID(), storagePath, sortOrder: image.sortOrder, role: image.role, file: image.file });
+    }
     await database.batch([
       database.prepare('INSERT INTO products (id, slug, name, category, short_description, description, base_price, supply_cost, shipping_fee, shipping_bundle_quantity, home_sort_order, withdrawal_restriction, visibility, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .bind(id, slug, product.name, product.category, product.shortDescription, product.description, product.basePrice, product.onlinePrice ?? null, product.shippingFee, product.shippingBundleQuantity, product.homeSortOrder ?? 100, product.withdrawalRestriction, product.visibility, product.status, now, now),
@@ -341,10 +347,13 @@ const postCloudflare = withCloudflareAdmin('admin.products.create.cloudflare', a
         .bind(optionId, id, product.optionName, product.optionValue, product.basePrice, now),
       database.prepare('INSERT INTO inventory (product_id, quantity, reserved_quantity, updated_at) VALUES (?, ?, 0, ?)')
         .bind(id, product.stock, now),
+      ...uploadedImages.map((image) => database.prepare('INSERT INTO product_images (id, product_id, storage_path, alt_text, sort_order, created_at, role, byte_size, mime_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(image.id, id, image.storagePath, product.name, image.sortOrder, now, image.role, image.file.size, image.file.type)),
       database.prepare('INSERT INTO admin_audit_logs (id, actor_user_id, action, entity_type, entity_id, after_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(randomUUID(), userId, 'product_created', 'product', id, JSON.stringify({ ...product, slug, requestId }), now),
+        .bind(randomUUID(), userId, 'product_created', 'product', id, JSON.stringify({ ...product, slug, imageCount: uploadedImages.length, uploadBytes: totalBytes, requestId }), now),
     ]);
   } catch (error) {
+    if (uploadedImages.length) await productImages.delete(uploadedImages.map((image) => image.storagePath)).catch(() => undefined);
     if (autoSlug) {
       const collision = await database.prepare('SELECT id FROM products WHERE slug = ? LIMIT 1').bind(slug).first<{ id: string }>();
       if (collision) throw new ApiError(409, `상품 주소(slug) "${slug}"가 동시에 사용되었습니다. 다시 등록해 주세요.`, 'duplicate_slug');
@@ -352,7 +361,7 @@ const postCloudflare = withCloudflareAdmin('admin.products.create.cloudflare', a
     throw error;
   }
   logServerEvent('admin.products.create.cloudflare', requestId, { stage: 'done', productId: id, slug });
-  return NextResponse.json({ message: `상품이 등록되었습니다. 상품 주소: ${slug}`, productId: id, slug, requestId });
+  return NextResponse.json({ message: `상품이 등록되었습니다${uploadedImages.length ? ` (이미지 ${uploadedImages.length}장 포함)` : ''}. 상품 주소: ${slug}`, productId: id, slug, requestId });
 });
 
 export const POST = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1' ? postCloudflare : postSupabase;

@@ -13,3 +13,14 @@ export interface D1Database {
 export interface RateLimiter {
   limit(input: { key: string }): Promise<{ success: boolean }>;
 }
+
+export interface ProductImageObject {
+  size: number;
+  httpMetadata?: { contentType?: string };
+}
+
+export interface ProductImagesBucket {
+  put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
+  head(key: string): Promise<ProductImageObject | null>;
+  delete(keys: string | string[]): Promise<void>;
+}

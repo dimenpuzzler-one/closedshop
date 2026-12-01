@@ -160,7 +160,7 @@ export function ImagePicker({ label, name, multiple = false, hint }: { label: st
       {previews.length ? (
         <>
           <span className="field-hint">
-            선택 {previews.length}장 · 원본 합계 {formatBytes(total)} · 픽셀을 줄이지 않고 Storage로 직접 전송합니다.
+            선택 {previews.length}장 · 원본 합계 {formatBytes(total)} · 픽셀을 줄이지 않고 객체 저장소로 전송합니다.
           </span>
           <div className="image-preview-grid" aria-label="이미지 미리보기">
             {previews.map((preview, index) => (
@@ -333,8 +333,8 @@ export function ProductCreateForm({ categories, allowImages = true }: { categori
         <WithdrawalField />
         {allowImages ? (
           <div className="form-grid">
-            <ImagePicker label="썸네일 이미지(선택, 여러 장)" name="thumbnail" multiple hint="JPG, PNG, WEBP / 원본은 보존 / 고객 화면에는 WebP 최적화본 제공 / 한 장 최대 20MB" />
-            <ImagePicker label="상세페이지 이미지(선택, 여러 장)" name="detailImages" multiple hint="원본은 보존 / 고객 화면에는 WebP 최적화본 제공 / 전체 사진 최대 21장 / 한 번에 최대 200MB" />
+            <ImagePicker label="썸네일 이미지(선택, 여러 장)" name="thumbnail" multiple hint="JPG, PNG, WEBP / 원본 보존 / 고객 화면은 설정된 이미지 전달 경로 이용 / 한 장 최대 20MB" />
+            <ImagePicker label="상세페이지 이미지(선택, 여러 장)" name="detailImages" multiple hint="원본 보존 / 고객 화면은 설정된 이미지 전달 경로 이용 / 전체 사진 최대 21장 / 한 번에 최대 200MB" />
           </div>
         ) : <p className="field-hint">Cloudflare 상품 등록은 현재 이미지 없이 가능합니다. 이미지 등록 경로는 R2 연동 중입니다.</p>}
         <button className="button button-primary" disabled={form.busy}>{form.busy ? '등록 중…' : '상품 등록'}</button>

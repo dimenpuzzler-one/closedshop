@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { logServerEvent } from '@closed-commerce/observability';
 import type { AdminRouteContext } from '@/lib/route-handler';
-import { ApiError, failFromSupabase, readJson, withAdminParams } from '@/lib/route-handler';
+import { ApiError, failFromSupabase, readJson, withAdminParams, withCloudflareAdminParams } from '@/lib/route-handler';
 
 const IMAGE_BUCKET = 'product-images';
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -65,7 +65,7 @@ async function requireProduct(client: AdminRouteContext['client'], id: string) {
 }
 
 /** Create short-lived signed destinations; file bytes never pass through Vercel. */
-export const POST = withAdminParams<{ id: string }>(
+const postSupabase = withAdminParams<{ id: string }>(
   'admin.products.images.prepare',
   async ({ requestId, client }, request, { id }) => {
     requireDirectUploadRequest(request);
@@ -116,12 +116,12 @@ export const POST = withAdminParams<{ id: string }>(
     }));
 
     logServerEvent('admin.products.images.prepare', requestId, { productId: id, imageCount: uploads.length, uploadBytes: totalBytes });
-    return NextResponse.json({ uploads, requestId });
+    return NextResponse.json({ uploads, uploadMode: 'signed', requestId });
   },
 );
 
 /** Verify uploaded objects and commit their metadata to the catalog. */
-export const PUT = withAdminParams<{ id: string }>(
+const putSupabase = withAdminParams<{ id: string }>(
   'admin.products.images.complete',
   async ({ requestId, client, userId }, request, { id }) => {
     requireDirectUploadRequest(request);
@@ -186,7 +186,7 @@ export const PUT = withAdminParams<{ id: string }>(
 );
 
 /** Remove only unregistered objects after a failed direct upload. */
-export const DELETE = withAdminParams<{ id: string }>(
+const deleteSupabase = withAdminParams<{ id: string }>(
   'admin.products.images.cleanup',
   async ({ requestId, client }, request, { id }) => {
     requireDirectUploadRequest(request);
@@ -203,3 +203,96 @@ export const DELETE = withAdminParams<{ id: string }>(
     return NextResponse.json({ message: `미완료 파일 ${removable.length}개를 정리했습니다.`, requestId });
   },
 );
+
+const postCloudflare = withCloudflareAdminParams<{ id: string }>(
+  'admin.products.images.prepare.cloudflare',
+  async ({ requestId, database }, request, { id }) => {
+    requireDirectUploadRequest(request);
+    const product = await database.prepare('SELECT id FROM products WHERE id = ? LIMIT 1').bind(id).first<{ id: string }>();
+    if (!product) throw new ApiError(404, `상품을 찾을 수 없습니다: ${id}`, 'product_not_found');
+    const body = await readJson(request) as { files?: unknown };
+    if (!Array.isArray(body.files) || !body.files.length) throw new ApiError(400, '추가할 이미지 정보가 없습니다.', 'no_images');
+    const { results: existing } = await database.prepare('SELECT id, sort_order FROM product_images WHERE product_id = ? ORDER BY sort_order DESC').bind(id).all<{ id: string; sort_order: number }>();
+    if (existing.length + body.files.length > MAX_IMAGES_PER_PRODUCT) {
+      throw new ApiError(400, `상품 한 개에 사진은 최대 ${MAX_IMAGES_PER_PRODUCT}장입니다. 지금 ${existing.length}장이 있습니다.`, 'too_many_images');
+    }
+    let totalBytes = 0;
+    const normalized = (body.files as RequestedFile[]).map((file) => {
+      const mimeType = typeof file.mimeType === 'string' ? file.mimeType : '';
+      const byteSize = positiveInteger(file.byteSize);
+      if (!ALLOWED_IMAGE_TYPES.has(mimeType)) throw new ApiError(400, `JPG, PNG, WEBP 이미지만 올릴 수 있습니다. (${displayName(file.name, '이름 없음')})`, 'unsupported_image_type');
+      if (!byteSize || byteSize > MAX_IMAGE_BYTES) throw new ApiError(400, '이미지 용량이 올바르지 않거나 20MB를 초과했습니다.', 'invalid_image_size');
+      totalBytes += byteSize;
+      return { mimeType, byteSize, role: toRole(file.role), width: positiveInteger(file.width), height: positiveInteger(file.height) };
+    });
+    if (totalBytes > MAX_UPLOAD_BATCH_BYTES) throw new ApiError(400, `한 번에 올릴 수 있는 합계는 ${formatMb(MAX_UPLOAD_BATCH_BYTES)}입니다.`, 'upload_batch_too_large');
+    const firstSortOrder = (existing[0]?.sort_order ?? -1) + 1;
+    const uploads = normalized.map((file, index) => ({
+      path: `${id}/${String(firstSortOrder + index).padStart(2, '0')}-${randomUUID()}.${extensionFor(file.mimeType)}`,
+      sortOrder: firstSortOrder + index,
+      ...file,
+    }));
+    logServerEvent('admin.products.images.prepare.cloudflare', requestId, { productId: id, imageCount: uploads.length, uploadBytes: totalBytes });
+    return NextResponse.json({ uploads, uploadMode: 'worker', requestId });
+  },
+);
+
+const putCloudflare = withCloudflareAdminParams<{ id: string }>(
+  'admin.products.images.complete.cloudflare',
+  async ({ requestId, database, productImages, userId }, request, { id }) => {
+    requireDirectUploadRequest(request);
+    const product = await database.prepare('SELECT id, name FROM products WHERE id = ? LIMIT 1').bind(id).first<{ id: string; name: string }>();
+    if (!product) throw new ApiError(404, `상품을 찾을 수 없습니다: ${id}`, 'product_not_found');
+    const body = await readJson(request) as { uploads?: unknown };
+    if (!Array.isArray(body.uploads) || !body.uploads.length) throw new ApiError(400, '완료할 이미지가 없습니다.', 'no_images');
+    if (body.uploads.length > MAX_IMAGES_PER_PRODUCT) throw new ApiError(400, '이미지가 너무 많습니다.', 'too_many_images');
+    const uploads = (body.uploads as CompletedUpload[]).map((upload) => {
+      if (!validatePath(id, upload.path)) throw new ApiError(400, '이미지 저장 경로가 올바르지 않습니다.', 'invalid_storage_path');
+      const mimeType = typeof upload.mimeType === 'string' ? upload.mimeType : '';
+      const byteSize = positiveInteger(upload.byteSize);
+      const sortOrder = typeof upload.sortOrder === 'number' && Number.isSafeInteger(upload.sortOrder) && upload.sortOrder >= 0 ? upload.sortOrder : undefined;
+      if (!ALLOWED_IMAGE_TYPES.has(mimeType) || !byteSize || byteSize > MAX_IMAGE_BYTES || sortOrder === undefined) throw new ApiError(400, '업로드 완료 정보가 올바르지 않습니다.', 'invalid_upload_metadata');
+      return { path: upload.path, sortOrder, mimeType, byteSize, role: toRole(upload.role), width: positiveInteger(upload.width), height: positiveInteger(upload.height) };
+    });
+    if (new Set(uploads.map((upload) => upload.path)).size !== uploads.length) throw new ApiError(400, '같은 이미지가 중복으로 포함되었습니다.', 'duplicate_upload');
+    const { results: existing } = await database.prepare('SELECT id FROM product_images WHERE product_id = ?').bind(id).all<{ id: string }>();
+    if (existing.length + uploads.length > MAX_IMAGES_PER_PRODUCT) throw new ApiError(409, '다른 업로드가 먼저 완료되어 상품 사진 한도를 넘었습니다. 화면을 새로고침하고 다시 시도해 주세요.', 'image_limit_changed');
+    for (const upload of uploads) {
+      const object = await productImages.head(upload.path);
+      if (!object || object.size !== upload.byteSize || object.httpMetadata?.contentType !== upload.mimeType) {
+        throw new ApiError(409, `R2에서 "${upload.path}" 업로드를 확인하지 못했습니다.`, 'upload_not_found');
+      }
+    }
+    const now = new Date().toISOString();
+    await database.batch([
+      ...uploads.map((upload) => database.prepare('INSERT INTO product_images (id, product_id, storage_path, alt_text, sort_order, created_at, width, height, role, byte_size, mime_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(randomUUID(), id, upload.path, product.name, upload.sortOrder, now, upload.width ?? null, upload.height ?? null, upload.role, upload.byteSize, upload.mimeType)),
+      database.prepare('INSERT INTO admin_audit_logs (id, actor_user_id, action, entity_type, entity_id, after_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(randomUUID(), userId, 'product_images_added', 'product', id, JSON.stringify({ count: uploads.length, paths: uploads.map((upload) => upload.path), requestId }), now),
+    ]);
+    return NextResponse.json({ message: `원본 화질로 사진 ${uploads.length}장을 추가했습니다.`, requestId });
+  },
+);
+
+const deleteCloudflare = withCloudflareAdminParams<{ id: string }>(
+  'admin.products.images.cleanup.cloudflare',
+  async ({ requestId, database, productImages }, request, { id }) => {
+    requireDirectUploadRequest(request);
+    const product = await database.prepare('SELECT id FROM products WHERE id = ? LIMIT 1').bind(id).first<{ id: string }>();
+    if (!product) throw new ApiError(404, `상품을 찾을 수 없습니다: ${id}`, 'product_not_found');
+    const body = await readJson(request) as { paths?: unknown };
+    const requested = Array.isArray(body.paths) ? body.paths.filter((path): path is string => validatePath(id, path)) : [];
+    if (!requested.length) return NextResponse.json({ message: '정리할 파일이 없습니다.', requestId });
+    const placeholders = requested.map(() => '?').join(', ');
+    const { results: registered } = await database.prepare(`SELECT storage_path FROM product_images WHERE storage_path IN (${placeholders})`).bind(...requested).all<{ storage_path: string }>();
+    const protectedPaths = new Set(registered.map((row) => row.storage_path));
+    const removable = requested.filter((path) => !protectedPaths.has(path));
+    if (removable.length) await productImages.delete(removable);
+    return NextResponse.json({ message: `미완료 파일 ${removable.length}개를 정리했습니다.`, requestId });
+  },
+);
+
+const useCloudflare = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1';
+export const POST = useCloudflare ? postCloudflare : postSupabase;
+export const PUT = useCloudflare ? putCloudflare : putSupabase;
+export const DELETE = useCloudflare ? deleteCloudflare : deleteSupabase;
