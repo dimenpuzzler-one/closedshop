@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { logServerEvent } from '@closed-commerce/observability';
 import { nextSlugCandidate, productCreateSchema, slugify } from '@closed-commerce/validation';
-import { ApiError, demoResponse, failFromSupabase, withAdmin, type AdminRouteContext } from '@/lib/route-handler';
+import { ApiError, demoResponse, failFromSupabase, withAdmin, withCloudflareAdmin, type AdminRouteContext } from '@/lib/route-handler';
 
 const IMAGE_BUCKET = 'product-images';
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -132,7 +132,7 @@ async function removeUploadedImages(client: AdminRouteContext['client'], paths: 
   if (paths.length) await client.storage.from(IMAGE_BUCKET).remove(paths);
 }
 
-export const POST = withAdmin(
+const postSupabase = withAdmin(
   'admin.products.create',
   async ({ requestId, client, userId }, request) => {
     // 인증이 끝난 뒤에야 본문을 읽는다. 예전에는 파싱이 먼저라
@@ -297,3 +297,62 @@ export const POST = withAdmin(
   },
   { demo: (requestId) => demoResponse(requestId, { message: '상품 등록이 처리되었습니다.', productId: `demo-${requestId}` }) },
 );
+
+const postCloudflare = withCloudflareAdmin('admin.products.create.cloudflare', async ({ requestId, database, userId }, request) => {
+  const { values, images } = await parseRequest(request);
+  if (images.length) throw new ApiError(503, 'R2 이미지 업로드 경로가 준비되면 이미지를 포함한 상품 등록을 사용할 수 있습니다.', 'product_image_upload_pending');
+
+  const shippingMode = values.shippingMode === 'free'
+    ? 'free'
+    : values.shippingMode === 'paid' || values.shippingMode === undefined
+      ? (values.shippingFee === undefined || Number(values.shippingFee) > 0 ? 'paid' : 'free')
+      : undefined;
+  if (!shippingMode) throw new ApiError(400, '배송 정책은 무료배송 또는 배송비 입력 중에서 골라 주세요.', 'invalid_shipping_mode');
+  if (shippingMode === 'paid' && (values.shippingFee === undefined || Number(values.shippingFee) <= 0)) {
+    throw new ApiError(400, '배송비 입력을 선택한 경우 묶음당 배송비를 입력해 주세요.', 'shipping_fee_required');
+  }
+  values.shippingMode = shippingMode;
+  if (shippingMode === 'free') values.shippingFee = 0;
+
+  const providedSlug = typeof values.slug === 'string' ? values.slug.trim() : '';
+  const autoSlug = slugify(providedSlug).length === 0;
+  values.slug = normalizeSlug(values.slug, values.name);
+  const parsed = productCreateSchema.safeParse(values);
+  if (!parsed.success) throw new ApiError(400, '상품 입력값이 올바르지 않습니다.', 'validation_failed', parsed.error.flatten());
+
+  let slug = parsed.data.slug ?? `item-${Date.now().toString(36)}`;
+  for (let attempt = 0; attempt < (autoSlug ? 20 : 1); attempt += 1) {
+    const existing = await database.prepare('SELECT id FROM products WHERE slug = ? LIMIT 1').bind(slug).first<{ id: string }>();
+    if (!existing) break;
+    if (!autoSlug) throw new ApiError(409, `상품 주소(slug) "${slug}"는 이미 다른 상품이 쓰고 있습니다.`, 'duplicate_slug', { slug, suggestion: nextSlugCandidate(slug) });
+    slug = nextSlugCandidate(slug);
+    if (attempt === 19) throw new ApiError(409, '같은 상품명이 많아 자동 주소를 만들지 못했습니다. 상품 주소를 직접 입력해 주세요.', 'duplicate_slug');
+  }
+
+  const id = randomUUID();
+  const optionId = randomUUID();
+  const now = new Date().toISOString();
+  const product = parsed.data;
+  try {
+    await database.batch([
+      database.prepare('INSERT INTO products (id, slug, name, category, short_description, description, base_price, supply_cost, shipping_fee, shipping_bundle_quantity, home_sort_order, withdrawal_restriction, visibility, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(id, slug, product.name, product.category, product.shortDescription, product.description, product.basePrice, product.onlinePrice ?? null, product.shippingFee, product.shippingBundleQuantity, product.homeSortOrder ?? 100, product.withdrawalRestriction, product.visibility, product.status, now, now),
+      database.prepare('INSERT INTO product_options (id, product_id, name, value, price, sort_order, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)')
+        .bind(optionId, id, product.optionName, product.optionValue, product.basePrice, now),
+      database.prepare('INSERT INTO inventory (product_id, quantity, reserved_quantity, updated_at) VALUES (?, ?, 0, ?)')
+        .bind(id, product.stock, now),
+      database.prepare('INSERT INTO admin_audit_logs (id, actor_user_id, action, entity_type, entity_id, after_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(randomUUID(), userId, 'product_created', 'product', id, JSON.stringify({ ...product, slug, requestId }), now),
+    ]);
+  } catch (error) {
+    if (autoSlug) {
+      const collision = await database.prepare('SELECT id FROM products WHERE slug = ? LIMIT 1').bind(slug).first<{ id: string }>();
+      if (collision) throw new ApiError(409, `상품 주소(slug) "${slug}"가 동시에 사용되었습니다. 다시 등록해 주세요.`, 'duplicate_slug');
+    }
+    throw error;
+  }
+  logServerEvent('admin.products.create.cloudflare', requestId, { stage: 'done', productId: id, slug });
+  return NextResponse.json({ message: `상품이 등록되었습니다. 상품 주소: ${slug}`, productId: id, slug, requestId });
+});
+
+export const POST = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1' ? postCloudflare : postSupabase;

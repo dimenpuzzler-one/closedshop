@@ -277,8 +277,8 @@ export function ShippingRuleFields({ defaultFee = 4000, defaultBundleQuantity = 
   );
 }
 
-export function ProductCreateForm({ categories }: { categories: CategoryGroup[] }) {
-  const form = useCreate('/api/products', { productImages: true });
+export function ProductCreateForm({ categories, allowImages = true }: { categories: CategoryGroup[]; allowImages?: boolean }) {
+  const form = useCreate('/api/products', { productImages: allowImages });
   // 상품명에서 상품 주소를 자동으로 만든다. 운영자가 URL 규칙을 알 필요가 없다.
   // 직접 고치면 그때부터는 손댄 값을 존중한다.
   const [name, setName] = useState('');
@@ -331,10 +331,12 @@ export function ProductCreateForm({ categories }: { categories: CategoryGroup[] 
         <label className="field"><span className="field-label">짧은 소개</span><input className="input" name="shortDescription" maxLength={300} placeholder="목록에 표시할 한 줄 소개" /></label>
         <label className="field"><span className="field-label">상세페이지 설명</span><textarea className="textarea" name="description" maxLength={4000} placeholder="고객이 상세 페이지에서 볼 상품 설명" /></label>
         <WithdrawalField />
-        <div className="form-grid">
-          <ImagePicker label="썸네일 이미지(선택, 여러 장)" name="thumbnail" multiple hint="JPG, PNG, WEBP / 원본은 보존 / 고객 화면에는 WebP 최적화본 제공 / 한 장 최대 20MB" />
-          <ImagePicker label="상세페이지 이미지(선택, 여러 장)" name="detailImages" multiple hint="원본은 보존 / 고객 화면에는 WebP 최적화본 제공 / 전체 사진 최대 21장 / 한 번에 최대 200MB" />
-        </div>
+        {allowImages ? (
+          <div className="form-grid">
+            <ImagePicker label="썸네일 이미지(선택, 여러 장)" name="thumbnail" multiple hint="JPG, PNG, WEBP / 원본은 보존 / 고객 화면에는 WebP 최적화본 제공 / 한 장 최대 20MB" />
+            <ImagePicker label="상세페이지 이미지(선택, 여러 장)" name="detailImages" multiple hint="원본은 보존 / 고객 화면에는 WebP 최적화본 제공 / 전체 사진 최대 21장 / 한 번에 최대 200MB" />
+          </div>
+        ) : <p className="field-hint">Cloudflare 상품 등록은 현재 이미지 없이 가능합니다. 이미지 등록 경로는 R2 연동 중입니다.</p>}
         <button className="button button-primary" disabled={form.busy}>{form.busy ? '등록 중…' : '상품 등록'}</button>
         <FormFeedback error={form.error} message={form.message} />
       </form>
