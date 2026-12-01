@@ -601,6 +601,32 @@ export async function loadAdminOrders(): Promise<{ source: AdminDataSource; orde
 
 export async function loadAdminReferralCodes(): Promise<{ source: AdminDataSource; codes: (ReferralCode & { members: number; l1Commission: number; l2Commission: number })[] }> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const [{ results: codes }, { results: relationships }, { results: commissions }, { results: profiles }] = await Promise.all([
+        gate.database.prepare('SELECT id, code, owner_user_id, campaign_id, status, starts_at, expires_at FROM referral_codes ORDER BY created_at DESC').all<{
+          id: string; code: string; owner_user_id: string; campaign_id: string | null; status: ReferralCode['status']; starts_at: string | null; expires_at: string | null;
+        }>(),
+        gate.database.prepare('SELECT referral_code_id, COUNT(*) AS count FROM referral_relationships GROUP BY referral_code_id').all<{ referral_code_id: string; count: number }>(),
+        gate.database.prepare('SELECT beneficiary_user_id, depth, SUM(commission_amount) AS amount FROM commissions GROUP BY beneficiary_user_id, depth').all<{ beneficiary_user_id: string; depth: number; amount: number }>(),
+        gate.database.prepare('SELECT id, display_name FROM profiles').all<{ id: string; display_name: string | null }>(),
+      ]);
+      const memberCounts = new Map(relationships.map((row) => [row.referral_code_id, row.count]));
+      const commissionTotals = new Map<string, { l1: number; l2: number }>();
+      commissions.forEach((row) => {
+        const current = commissionTotals.get(row.beneficiary_user_id) ?? { l1: 0, l2: 0 };
+        if (row.depth === 1) current.l1 = row.amount; else if (row.depth === 2) current.l2 = row.amount;
+        commissionTotals.set(row.beneficiary_user_id, current);
+      });
+      const names = new Map(profiles.map((profile) => [profile.id, profile.display_name ?? profile.id]));
+      return { source: 'cloudflare', codes: codes.map((code) => ({ id: code.id, code: code.code, ownerUserId: code.owner_user_id,
+        ownerName: names.get(code.owner_user_id) ?? code.owner_user_id, campaignId: code.campaign_id ?? undefined, status: code.status,
+        startsAt: code.starts_at ?? undefined, expiresAt: code.expires_at ?? undefined, members: memberCounts.get(code.id) ?? 0,
+        l1Commission: commissionTotals.get(code.owner_user_id)?.l1 ?? 0, l2Commission: commissionTotals.get(code.owner_user_id)?.l2 ?? 0 })) };
+    } catch {
+      return { source: 'unavailable', codes: [] };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, codes: gate.source === 'demo' ? DEMO_REFERRAL_CODES.map((code, index) => ({ ...code, members: [47, 31, 18][index] ?? 0, l1Commission: [102400, 52320, 44160][index] ?? 0, l2Commission: [19620, 0, 8400][index] ?? 0 })) : [] };
   const client = gate.client;
   const { data: codes, error } = await client.from('referral_codes').select('id, code, owner_user_id, campaign_id, status, starts_at, expires_at, created_at').order('created_at', { ascending: false });

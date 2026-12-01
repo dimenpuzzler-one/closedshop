@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { referralCreateSchema } from '@closed-commerce/validation';
-import { ApiError, demoResponse, failFromSupabase, readJson, withAdmin } from '@/lib/route-handler';
+import { ApiError, demoResponse, failFromSupabase, readJson, withAdmin, withCloudflareAdmin } from '@/lib/route-handler';
 
-export const POST = withAdmin(
+const postSupabase = withAdmin(
   'admin.referrals.create',
   async ({ requestId, client, userId }, request) => {
     const parsed = referralCreateSchema.safeParse(await readJson(request));
@@ -39,3 +40,34 @@ export const POST = withAdmin(
   },
   { demo: (requestId) => demoResponse(requestId, { message: 'Referral Code가 생성되었습니다.' }) },
 );
+
+const postCloudflare = withCloudflareAdmin('admin.referrals.create.cloudflare', async ({ requestId, database, userId }, request) => {
+  const parsed = referralCreateSchema.safeParse(await readJson(request));
+  if (!parsed.success) throw new ApiError(400, 'Referral Code 입력값이 올바르지 않습니다.', 'validation_failed', parsed.error.flatten());
+  const code = parsed.data.code.toUpperCase();
+  const duplicate = await database.prepare('SELECT id FROM referral_codes WHERE code = ? LIMIT 1').bind(code).first<{ id: string }>();
+  if (duplicate) throw new ApiError(409, `이미 존재하는 Referral Code입니다: ${code}`, 'duplicate_code');
+  const owner = await database.prepare('SELECT id FROM profiles WHERE id = ? LIMIT 1').bind(parsed.data.ownerUserId).first<{ id: string }>();
+  if (!owner) throw new ApiError(400, '해당 User ID의 프로필이 없습니다. 먼저 회원 가입이 되어 있어야 합니다.', 'owner_not_found');
+  if (parsed.data.campaignId) {
+    const campaign = await database.prepare('SELECT id FROM referral_campaigns WHERE id = ? LIMIT 1').bind(parsed.data.campaignId).first<{ id: string }>();
+    if (!campaign) throw new ApiError(400, 'Referral 캠페인을 찾을 수 없습니다.', 'campaign_not_found');
+  }
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  try {
+    await database.batch([
+      database.prepare('INSERT INTO referral_codes (id, code, owner_user_id, campaign_id, status, starts_at, expires_at, created_at, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(id, code, parsed.data.ownerUserId, parsed.data.campaignId ?? null, 'active', null, null, now, parsed.data.label?.trim() || null),
+      database.prepare('INSERT INTO admin_audit_logs (id, actor_user_id, action, entity_type, entity_id, after_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(randomUUID(), userId, 'referral_code_created', 'referral_code', id, JSON.stringify({ ...parsed.data, code, requestId }), now),
+    ]);
+  } catch (error) {
+    const duplicateAfterRace = await database.prepare('SELECT id FROM referral_codes WHERE code = ? LIMIT 1').bind(code).first<{ id: string }>().catch(() => null);
+    if (duplicateAfterRace) throw new ApiError(409, `이미 존재하는 Referral Code입니다: ${code}`, 'duplicate_code');
+    throw error;
+  }
+  return NextResponse.json({ message: `Referral Code ${code}가 생성되었습니다.`, code: { id, code }, requestId });
+});
+
+export const POST = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1' ? postCloudflare : postSupabase;
