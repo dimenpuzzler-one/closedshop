@@ -59,3 +59,10 @@ Better Auth documents direct D1 support, Cloudflare-compatible schema migrations
 - Keep Vercel/Supabase production routes active until the complete customer and admin flows pass; do not bind the full D1 snapshot to production Workers until then.
 
 This is a deployed preview candidate only. It is not permission to change production credentials, traffic, or data.
+
+## 2026-12-01 compatibility preview anonymous boundary recheck
+
+- Read-only page checks on `dealkey-compatibility-preview`: `/` and `/products` returned HTTP 200.
+- The separate `dealkey-admin-compatibility-preview` login page returned 200. Anonymous GET requests to `/api/categories`, `/api/products`, `/api/orders`, `/api/referrals`, `/api/promotions`, `/api/commissions`, and `/api/settings` all returned 401. No response bodies or customer/admin records were captured.
+- A syntactically valid synthetic `POST /api/orders` to the customer preview returned 401; no order was created. An earlier empty-object POST returned 400 because `orderCreateSchema` runs before the auth check. This is input validation order, not an authenticated order path. The synthetic payload contained no real customer data.
+- This verifies anonymous denial for these preview routes only. It does not verify admin login, an authenticated order, provider approval/cancellation, refund, staff role mapping, or production parity. The candidate Workers remain isolated; production Vercel/Supabase and payment configuration were not changed.
