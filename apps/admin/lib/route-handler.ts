@@ -56,6 +56,9 @@ async function runGuarded(
       return options.demo(requestId);
     }
     if (context.mode === 'unauthorized') return jsonError(requestId, 403, context.message, { code: 'unauthorized' });
+    if (context.mode === 'cloudflare') {
+      return jsonError(requestId, 503, 'Cloudflare 관리자 데이터 API 이전이 진행 중입니다.', { code: 'cloudflare_data_not_migrated' });
+    }
     if (context.mode === 'unavailable') {
       logServerError(scope, requestId, new Error(context.message), { stage: 'context' });
       return jsonError(requestId, 503, context.message, { code: 'service_unavailable' });

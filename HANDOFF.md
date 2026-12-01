@@ -4,6 +4,13 @@
 
 ### 2026-12-01 preview 진행 기록
 
+- **관리자 Cloudflare 인증 후보:** `apps/admin`에 Better Auth D1 세션 로그인, Supabase 기존 비밀번호 JIT 검증(관리자 role 사전확인), IP 제한, Cloudflare 세션/role 미들웨어를 추가했다. Preview D1은 `dealkey-auth-preview`와 `dealkey-commerce`를 사용한다. 로그인 이전에 `profiles.role`을 조회하고 `admin`/`operator`만 진행하므로 일반 계정 비밀번호는 Supabase Auth에 전달하지 않는다. 인증이 성공하더라도 관리자 데이터 조회/변경 경로는 아직 D1로 포팅되지 않아 API는 503으로 닫힌다.
+- 직접 배포된 비운영 Worker `https://dealkey-admin-compatibility-preview.moneypuzzler.workers.dev` version `2f549864-dc4b-4bdd-acef-8b4db97f5062`에서 `/` 307→로그인, `/login` 200, 익명 `/api/products` 401, 존재하지 않는 synthetic 이메일 로그인 401을 확인했다. 같은 이름의 `cf previews deploy` alias는 D1 binding이 runtime에 연결되지 않아 로그인 503을 냈고, `cf deploy`로 올린 전용 Worker에서는 D1이 정상 동작했다. alias는 기능 검증에 사용하지 않는다.
+- 무변경 D1 집계: Auth `users/sessions/accounts = 0`, 기존 확인된 legacy allowlist 6; Commerce `admin=1`, `operator=1`, `customer=4`. probe 이후 Auth 쓰기 0행이었다. 실제 계정 비밀번호 로그인/JIT/cookie 만료는 검증하지 않았다. 관리자 데이터 조회·변경 API는 미포팅 상태다.
+- 인증 secret과 publishable key는 소스 밖 로컬 제한 경로 `C:\dev\_private\closedshop-migration\dealkey-admin-auth-preview\secrets.json`에만 두고 전용 Worker에 암호화 설정했다. Production Vercel/Supabase, DNS, 결제 데이터는 변경하지 않았다.
+- 인증 secret과 publishable key는 소스 밖 로컬 제한 경로 `C:\dev\_private\closedshop-migration\dealkey-admin-auth-preview\secrets.json`에만 두고 direct preview Worker에 암호화 설정했다. 실사용자 비밀번호 로그인, 계정 JIT, 로그인 cookie 수명, 관리자 D1 조회/쓰기, 결제/환불, production/Vercel cutover는 검증하지 않았다. Vercel Production과 Supabase Auth/DB는 유지한다.
+- 다음: 별도 승인된 비운영 관리자 계정으로 비밀번호 JIT·세션 수명·로그아웃을 확인한 뒤 D1 읽기 화면과 관리자 쓰기를 포팅한다. 결제 sandbox·callback·환불도 별도 검증한다. 일반 Cloudflare Preview alias는 D1 binding이 runtime에 안 들어오므로 functional check에 사용하지 않는다.
+
 - 주문/결제 후보 코드를 추가했다: Cloudflare D1에서 가격·배송·쿠폰·추천인 자격을 다시 계산하고 재고/쿠폰 예약+주문+항목을 batch로 저장하며, PayDataKR callback/webhook은 Pay Key 재조회·금액 검증 후 결제를 확정한다. 쿠폰 마지막 사용 경쟁, 주문 취소 시 예약 해제, 늦은 결제 callback의 쿠폰 확정도 전용 트리거로 원자화했다. Cloudflare용 callback 설정은 preview origin에서 생성한다. 운영 PayDataKR 키는 preview로 옮기지 않았고, `/api/orders`는 결제 환경변수가 없으면 503으로 닫힌다. 실제 callback 및 결제는 아직 검증하지 않았다.
 - 격리 APAC `dealkey-commerce` D1에 전용 경로의 additive migrations `0001_order_inventory_guard.sql`, `0002_promotion_reservations.sql`을 적용했다. 0001은 트리거 4개+인덱스 1개, 0002는 쿠폰 예약 테이블/인덱스 및 결제/취소 트리거를 만든다. migration tracker에는 두 파일이 기록됐고 예약 테이블 행은 0개다. 0001 직후 조회한 주문 78건·주문항목 111건·결제 5건·재고 14건·쿠폰사용 0건을 기록했으며, 0002는 추가/삭제 행을 수행하지 않는 스키마 migration이다. 0001 적용 전 행 수 스냅샷은 없다. Supabase/Vercel 운영, DNS, 실제 결제는 건드리지 않았다.
 - 주문 코드 lint/typecheck, commerce 15 tests, Cloudflare dry-run 및 SQLite synthetic inventory/coupon constraint 시나리오는 통과했다. 다만 provider sandbox, 실결제 callback, 환불, 관리자 parity, 기존 계정 JIT 로그인 및 production cutover는 남아 있다.

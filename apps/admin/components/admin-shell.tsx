@@ -3,12 +3,17 @@ import type { ReactNode } from 'react';
 import { resolveRuntimeMode } from '@closed-commerce/db';
 import { canAccessAdmin, getProfileRole, getVerifiedUser } from '@closed-commerce/auth';
 import { createServerAppClient } from '@/lib/supabase-server';
+import { headers } from 'next/headers';
+import { getCloudflareAdminIdentity } from '@/lib/cloudflare/admin-session';
 
 const links: Array<[string, string]> = [
   ['/','대시보드'], ['/homepage','홈페이지 꾸미기'], ['/members','회원 관리'], ['/products','상품 관리'], ['/orders','주문 관리'], ['/referrals','Referral'], ['/promotions','Promotion'], ['/analytics','통계'], ['/settlements','정산'], ['/leads','B2B Leads'], ['/settings','운영 설정'],
 ];
 
 async function canRenderAdmin() {
+  if (process.env.DEALKEY_ADMIN_CLOUDFLARE === '1') {
+    return Boolean(await getCloudflareAdminIdentity(await headers()));
+  }
   const mode = resolveRuntimeMode({ requireServiceRole: true });
   if (mode === 'unavailable') return false;
   if (mode === 'demo') return true;

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { resolveRuntimeMode } from '@closed-commerce/db';
+import { getCloudflareAdminIdentity } from '@/lib/cloudflare/admin-session';
 
 /**
  * 관리자 인가가 layout(AdminShell)에만 있었다.
@@ -15,11 +16,23 @@ import { resolveRuntimeMode } from '@closed-commerce/db';
 const PUBLIC_PATHS = ['/login', '/api/auth/login', '/api/auth/logout', '/robots.txt'];
 
 export async function middleware(request: NextRequest) {
-  const mode = resolveRuntimeMode({ requireServiceRole: true });
-  if (mode === 'demo') return NextResponse.next();
-
   const { pathname } = request.nextUrl;
   if (PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))) return NextResponse.next();
+
+  if (process.env.DEALKEY_ADMIN_CLOUDFLARE === '1') {
+    const identity = await getCloudflareAdminIdentity(request.headers);
+    if (!identity) {
+      if (pathname.startsWith('/api/')) return NextResponse.json({ error: '관리자 로그인이 필요합니다.', code: 'unauthorized' }, { status: 401 });
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.pathname = '/login';
+      redirectUrl.search = '';
+      return NextResponse.redirect(redirectUrl);
+    }
+    return NextResponse.next({ request });
+  }
+
+  const mode = resolveRuntimeMode({ requireServiceRole: true });
+  if (mode === 'demo') return NextResponse.next();
 
   let response = NextResponse.next({ request });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;

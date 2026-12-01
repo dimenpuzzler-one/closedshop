@@ -1,10 +1,13 @@
 import { canAccessAdmin, getProfileRole } from '@closed-commerce/auth';
 import { createServiceRoleSupabaseClient, resolveRuntimeMode, type AppSupabaseClient } from '@closed-commerce/db';
 import { createServerAppClient } from '@/lib/supabase-server';
+import { getCloudflareAdminIdentity } from '@/lib/cloudflare/admin-session';
+import { headers } from 'next/headers';
 
 export type AdminContext =
   | { mode: 'demo'; userId: 'demo'; client?: undefined }
   | { mode: 'supabase'; userId: string; client: AppSupabaseClient }
+  | { mode: 'cloudflare'; userId: string; role: 'admin' | 'operator' }
   | { mode: 'unauthorized'; message: string }
   | { mode: 'unavailable'; message: string };
 
@@ -13,6 +16,12 @@ export type AdminContext =
  * 무인증으로 열렸다. resolveRuntimeMode가 production에서는 demo를 막는다.
  */
 export async function getAdminContext(): Promise<AdminContext> {
+  if (process.env.DEALKEY_ADMIN_CLOUDFLARE === '1') {
+    const identity = await getCloudflareAdminIdentity(await headers());
+    return identity
+      ? { mode: 'cloudflare', userId: identity.userId, role: identity.role }
+      : { mode: 'unauthorized', message: '관리자 로그인이 필요하거나 권한이 없습니다.' };
+  }
   const mode = resolveRuntimeMode({ requireServiceRole: true });
   if (mode === 'demo') return { mode: 'demo', userId: 'demo' };
   if (mode === 'unavailable') {
@@ -39,5 +48,6 @@ export async function requireAdminClient(): Promise<
   const context = await getAdminContext();
   if (context.mode === 'supabase') return { ok: true, client: context.client, userId: context.userId };
   if (context.mode === 'demo') return { ok: false, mode: 'demo', message: '데모 데이터입니다.' };
+  if (context.mode === 'cloudflare') return { ok: false, mode: 'unavailable', message: 'Cloudflare 관리자 데이터 이전이 진행 중입니다.' };
   return { ok: false, mode: context.mode, message: context.message };
 }
