@@ -14,6 +14,12 @@
 - 여전히 이관 후보 단계다. 로그인/Auth, 가입, 회원가/쿠폰, 장바구니·주문·결제/웹훅·환불, 관리자, 주소검색, 이미지 업로드/삭제는 Cloudflare 전환 및 검증이 끝나지 않았다. 기존 Vercel/Supabase 운영을 유지하고 Vercel 프로젝트를 삭제하지 않는다. 현재 Cloudflare 계정에는 `dealkey.co.kr` zone이 없어 도메인 cutover도 불가능하다.
 - 상세 검증·한계: [`docs/migration/cloudflare-candidate-20261126.md`](docs/migration/cloudflare-candidate-20261126.md).
 
+## 2026-12-01 익명 분석 이벤트 Cloudflare 경로
+
+- 고객 Worker Cloudflare 전용 경로(`/api/analytics`)가 `dealkey-public-catalog`의 `anonymous_analytics_events`에 익명 이벤트를 저장하도록 추가했다. 사용자 ID는 요청에서 받지 않고, 속성은 scalar 20개·키 64자·문자열 256자로 제한한다. IP는 저장하지 않으며 Cloudflare Rate Limiting binding으로 IP당 위치별 120회/분 근사 제한을 적용한다.
+- 원격 공개 카탈로그 D1에는 `0003_anonymous_analytics.sql`을 적용했다. 이것은 전체 commerce D1이 아니며, 기존 사용자 식별 분석 이벤트는 `dealkey-commerce` 스냅샷에 그대로 있다. 익명 이벤트 경로와 과거 사용자 이벤트는 아직 통합되지 않았다.
+- Next build/typecheck, vinext Worker build, `cf deploy --dry-run`은 통과했다. 아직 Worker 배포와 live 이벤트 write/readback은 검증 전이다. Vercel의 Supabase 경로는 유지되고, 고객/admin production, 결제·회원 권한, DNS는 바뀌지 않았다.
+
 ---
 
 > 마지막 갱신: **2026-09-14 (Asia/Seoul)** — 홈 카테고리 카드 영역 제거, 할부 선택지를 서버가 결정하도록 정리
