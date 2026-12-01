@@ -18,10 +18,10 @@ export default async function AdminSettingsPage() {
       {settings.source === 'unavailable' || settings.source === 'demo' ? (
         <div className="admin-note">현재 운영 데이터에 연결되지 않았습니다.</div>
       ) : settings.source === 'cloudflare' ? (
-        <div className="admin-note">카테고리는 Cloudflare D1에서 관리합니다. 배송 설정 이전은 진행 중입니다.</div>
+        <div className="admin-note">운영 설정과 카테고리는 Cloudflare D1에서 관리합니다.</div>
       ) : null}
 
-      <ShippingSettingsForm settings={settings} editable={settings.source === 'supabase'} />
+      <ShippingSettingsForm settings={settings} editable={settings.source === 'supabase' || settings.source === 'cloudflare'} />
       <CategorySettingsForm categories={categoryResult.categories} />
     </>
   );

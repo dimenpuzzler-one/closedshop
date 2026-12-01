@@ -197,6 +197,35 @@ const SETTINGS_FALLBACK = {
 
 export async function loadStoreSettings(): Promise<AdminStoreSettings> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const data = await gate.database.prepare(
+        'SELECT shipping_cutoff_time, shipping_fee_per_carton, shipping_carton_quantity, free_shipping_threshold, hero_headline, hero_subheadline, hero_youtube_url, hero_banner_path, hero_slide_interval_seconds, site_theme, site_width, site_density FROM store_settings WHERE id = 1 LIMIT 1',
+      ).first<{
+        shipping_cutoff_time: string; shipping_fee_per_carton: number; shipping_carton_quantity: number; free_shipping_threshold: string | null;
+        hero_headline: string; hero_subheadline: string; hero_youtube_url: string; hero_banner_path: string | null; hero_slide_interval_seconds: number;
+        site_theme: AdminStoreSettings['siteTheme']; site_width: AdminStoreSettings['siteWidth']; site_density: AdminStoreSettings['siteDensity'];
+      }>();
+      if (!data) return { source: 'unavailable', ...SETTINGS_FALLBACK };
+      return {
+        source: 'cloudflare',
+        shippingCutoffTime: data.shipping_cutoff_time.slice(0, 5),
+        shippingFeePerCarton: data.shipping_fee_per_carton,
+        shippingCartonQuantity: data.shipping_carton_quantity,
+        freeShippingThreshold: data.free_shipping_threshold === null ? null : Number(data.free_shipping_threshold),
+        heroHeadline: data.hero_headline,
+        heroSubheadline: data.hero_subheadline,
+        heroYoutubeUrl: data.hero_youtube_url,
+        heroBannerUrl: data.hero_banner_path ? getProductImageUrl(data.hero_banner_path, '') : '',
+        heroSlideIntervalSeconds: data.hero_slide_interval_seconds,
+        siteTheme: data.site_theme,
+        siteWidth: data.site_width,
+        siteDensity: data.site_density,
+      };
+    } catch {
+      return { source: 'unavailable', ...SETTINGS_FALLBACK };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, ...SETTINGS_FALLBACK };
   const client = gate.client;
   const { data, error } = await client
