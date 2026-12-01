@@ -14,15 +14,17 @@ export default async function AdminProductsPage() {
           <h1>상품 관리</h1>
           <p className="muted">등록한 상품은 “수정”에서 내용을 바꾸고, 홈 진열 순서와 목록의 “삭제”에서 정리할 수 있습니다.</p>
         </div>
-        <span className={`badge ${result.source === 'supabase' ? 'badge-success' : 'badge-warning'}`}>{result.source}</span>
+        <span className={`badge ${result.source === 'supabase' || result.source === 'cloudflare' ? 'badge-success' : 'badge-warning'}`}>{result.source}</span>
       </div>
-      {result.source === 'unavailable' ? (
-        <div className="admin-note">Supabase service role 환경변수를 설정하면 실제 상품 데이터가 표시됩니다.</div>
+      {result.source === 'unavailable' || result.source === 'demo' ? (
+        <div className="admin-note">현재 운영 상품 데이터에 연결되지 않았습니다.</div>
+      ) : result.source === 'cloudflare' ? (
+        <div className="admin-note">상품 데이터는 Cloudflare D1에서 읽습니다. 상품 수정·등록·이미지 관리는 이전 중입니다.</div>
       ) : null}
 
       <ProductTable products={result.products} editable={result.source === 'supabase'} categories={categories} />
 
-      <ProductCreateForm categories={categories} />
+      {result.source === 'supabase' ? <ProductCreateForm categories={categories} /> : null}
       <div className="admin-section admin-note">
         목록의 “삭제” 버튼으로 상품을 정리할 수 있습니다. 주문 이력이 있는 상품은 삭제되지 않으니 판매 상태를 “판매 중지”로 바꾸세요.
         공개 검색을 막아야 하는 상품은 노출 대상을 “추천 회원 전용” 또는 “비공개”로 두면 됩니다.

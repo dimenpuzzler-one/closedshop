@@ -28,6 +28,72 @@ const adminGate = cache(async (): Promise<AdminGate> => {
 
 export async function loadAdminProducts(): Promise<{ source: AdminDataSource; products: Product[] }> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const [{ results: rows }, { results: options }, { results: inventories }, { results: imageRows }] = await Promise.all([
+        gate.database.prepare('SELECT id, slug, name, category, short_description, description, base_price, supply_cost, shipping_fee, shipping_bundle_quantity, home_sort_order, withdrawal_restriction, visibility, status, created_at FROM products ORDER BY home_sort_order, created_at DESC').all<{
+          id: string; slug: string; name: string; category: string; short_description: string | null; description: string | null; base_price: number; supply_cost: number | null; shipping_fee: number; shipping_bundle_quantity: number; home_sort_order: number; withdrawal_restriction: string | null; visibility: Product['visibility']; status: Product['status']; created_at: string;
+        }>(),
+        gate.database.prepare('SELECT id, product_id, name, value, price FROM product_options').all<{ id: string; product_id: string; name: string; value: string; price: number }>(),
+        gate.database.prepare('SELECT product_id, quantity, reserved_quantity FROM inventory').all<{ product_id: string; quantity: number; reserved_quantity: number }>(),
+        gate.database.prepare('SELECT id, product_id, storage_path, alt_text, sort_order, role, width, height, byte_size, mime_type, created_at FROM product_images ORDER BY sort_order').all<{
+          id: string; product_id: string; storage_path: string; alt_text: string; sort_order: number; role: string; width: number | null; height: number | null; byte_size: number | null; mime_type: string | null; created_at: string;
+        }>(),
+      ]);
+      const stock = new Map(inventories.map((item) => [item.product_id, {
+        quantity: item.quantity,
+        reserved: item.reserved_quantity,
+        available: Math.max(0, item.quantity - item.reserved_quantity),
+      }]));
+      const imagesByProduct = new Map<string, ProductImage[]>();
+      imageRows.forEach((image) => {
+        const current = imagesByProduct.get(image.product_id) ?? [];
+        current.push({
+          id: image.id,
+          url: getProductImageUrl(image.storage_path, ''),
+          altText: image.alt_text,
+          sortOrder: image.sort_order,
+          role: image.role === 'thumbnail' ? 'thumbnail' : 'detail',
+          width: image.width ?? undefined,
+          height: image.height ?? undefined,
+          byteSize: image.byte_size ?? undefined,
+          mimeType: image.mime_type ?? undefined,
+        });
+        imagesByProduct.set(image.product_id, current);
+      });
+      return { source: 'cloudflare', products: rows.map((row) => {
+        const productOptions = options.filter((option) => option.product_id === row.id);
+        const inventory = stock.get(row.id);
+        const images = imagesByProduct.get(row.id) ?? [];
+        return {
+          id: row.id,
+          slug: row.slug,
+          name: row.name,
+          category: row.category,
+          shortDescription: row.short_description ?? '',
+          description: row.description ?? '',
+          weight: productOptions[0]?.value ?? '',
+          basePrice: row.base_price,
+          onlinePrice: row.supply_cost ?? undefined,
+          homeSortOrder: row.home_sort_order,
+          price: productOptions[0]?.price ?? row.base_price,
+          shippingFee: row.shipping_fee,
+          shippingBundleQuantity: row.shipping_bundle_quantity,
+          withdrawalRestriction: row.withdrawal_restriction ?? '',
+          visibility: row.visibility,
+          status: row.status,
+          imageUrl: images[0]?.url ?? '',
+          images,
+          inventoryQuantity: inventory?.quantity ?? 0,
+          reservedQuantity: inventory?.reserved ?? 0,
+          options: productOptions.map((option) => ({ id: option.id, name: option.name, value: option.value, price: option.price, stock: inventory?.available ?? 0 })),
+          tags: [],
+        };
+      }) };
+    } catch {
+      return { source: 'unavailable', products: [] };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, products: gate.source === 'demo' ? DEMO_PRODUCTS : [] };
   const client = gate.client;
   const { data: rows, error } = await client.from('products').select('id, slug, name, category, short_description, description, base_price, supply_cost, shipping_fee, shipping_bundle_quantity, home_sort_order, withdrawal_restriction, visibility, status, created_at').order('home_sort_order', { ascending: true }).order('created_at', { ascending: false });
