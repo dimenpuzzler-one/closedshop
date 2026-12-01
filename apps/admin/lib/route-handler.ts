@@ -121,6 +121,31 @@ export function withCloudflareAdmin(
   };
 }
 
+export function withCloudflareAdminParams<P extends Record<string, string>>(
+  scope: string,
+  handler: (context: { requestId: string; database: import('@/lib/cloudflare/d1-types').D1Database; userId: string }, request: Request, params: P) => Promise<NextResponse>,
+) {
+  return async function route(request: Request, segment: { params: Promise<P> }): Promise<NextResponse> {
+    const requestId = newRequestId();
+    try {
+      const context = await getAdminContext();
+      if (context.mode !== 'cloudflare') {
+        const status = context.mode === 'unauthorized' ? 401 : 503;
+        return jsonError(requestId, status, context.mode === 'unauthorized' ? context.message : 'Cloudflare 관리자 API를 사용할 수 없습니다.', { code: context.mode });
+      }
+      logServerEvent(scope, requestId, { stage: 'start', userId: context.userId });
+      return await handler({ requestId, database: getAdminAuthBindings().commerceDatabase, userId: context.userId }, request, await segment.params);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        logServerError(scope, requestId, error, { stage: 'handled', status: error.status, code: error.code });
+        return jsonError(requestId, error.status, error.message, { code: error.code, details: error.details });
+      }
+      logServerError(scope, requestId, error, { stage: 'unhandled' });
+      return jsonError(requestId, 500, '서버에서 처리하지 못했습니다. 화면에 표시된 오류 번호를 알려주시면 로그를 찾을 수 있습니다.', { code: 'unhandled' });
+    }
+  };
+}
+
 /** JSON 본문 파싱 실패를 400으로 명확히 구분한다(지금은 500으로 새어나갔다). */
 export async function readJson(request: Request): Promise<unknown> {
   try {

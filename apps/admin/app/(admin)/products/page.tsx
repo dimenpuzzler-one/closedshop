@@ -19,10 +19,10 @@ export default async function AdminProductsPage() {
       {result.source === 'unavailable' || result.source === 'demo' ? (
         <div className="admin-note">현재 운영 상품 데이터에 연결되지 않았습니다.</div>
       ) : result.source === 'cloudflare' ? (
-        <div className="admin-note">상품 데이터는 Cloudflare D1에서 읽습니다. 상품 수정·등록·이미지 관리는 이전 중입니다.</div>
+        <div className="admin-note">상품 데이터는 Cloudflare D1에서 읽습니다. 상품 필드 수정은 가능하며 등록·삭제·이미지 관리는 이전 중입니다.</div>
       ) : null}
 
-      <ProductTable products={result.products} editable={result.source === 'supabase'} categories={categories} />
+      <ProductTable products={result.products} editable={result.source === 'supabase' || result.source === 'cloudflare'} canDelete={result.source === 'supabase'} categories={categories} />
 
       {result.source === 'supabase' ? <ProductCreateForm categories={categories} /> : null}
       <div className="admin-section admin-note">

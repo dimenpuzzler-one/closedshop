@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { logServerError } from '@closed-commerce/observability';
 import { productUpdateSchema } from '@closed-commerce/validation';
 import type { Json } from '@closed-commerce/db';
-import { ApiError, demoResponse, failFromSupabase, readJson, withAdminParams } from '@/lib/route-handler';
+import { ApiError, demoResponse, failFromSupabase, readJson, withAdminParams, withCloudflareAdminParams } from '@/lib/route-handler';
 
 const IMAGE_BUCKET = 'product-images';
 
@@ -10,7 +11,7 @@ const IMAGE_BUCKET = 'product-images';
  * 상품 등록만 있고 수정·삭제가 없어서, 잘못 올린 상품은 DB를 직접 건드려야 했다.
  * 운영자가 테스트 상품을 지우거나 판매를 내릴 수 있어야 한다.
  */
-export const PATCH = withAdminParams<{ id: string }>(
+const patchSupabase = withAdminParams<{ id: string }>(
   'admin.products.update',
   async ({ requestId, client, userId }, request, { id }) => {
     const parsed = productUpdateSchema.safeParse(await readJson(request));
@@ -74,6 +75,93 @@ export const PATCH = withAdminParams<{ id: string }>(
   },
   { demo: (requestId) => demoResponse(requestId, { message: '상품 수정이 처리되었습니다.' }) },
 );
+
+const PATCH_COLUMNS = {
+  name: 'name',
+  category: 'category',
+  shortDescription: 'short_description',
+  description: 'description',
+  basePrice: 'base_price',
+  supplyCost: 'supply_cost',
+  shippingFee: 'shipping_fee',
+  shippingBundleQuantity: 'shipping_bundle_quantity',
+  withdrawalRestriction: 'withdrawal_restriction',
+  homeSortOrder: 'home_sort_order',
+  visibility: 'visibility',
+  status: 'status',
+} as const;
+
+const patchCloudflare = withCloudflareAdminParams<{ id: string }>(
+  'admin.products.update.cloudflare',
+  async ({ requestId, database, userId }, request, { id }) => {
+    const parsed = productUpdateSchema.safeParse(await readJson(request));
+    if (!parsed.success) {
+      const flat = parsed.error.flatten();
+      throw new ApiError(400, '상품 수정값이 올바르지 않습니다.', 'validation_failed', flat);
+    }
+    const input = parsed.data;
+    if (input.shippingMode === 'paid' && (input.shippingFee === undefined || input.shippingFee <= 0)) {
+      throw new ApiError(400, '배송비 입력을 선택한 경우 묶음당 배송비를 입력해 주세요.', 'shipping_fee_required');
+    }
+    const before = await database.prepare(
+      'SELECT id, slug, name, category, short_description, description, base_price, supply_cost, shipping_fee, shipping_bundle_quantity, home_sort_order, withdrawal_restriction, visibility, status FROM products WHERE id = ? LIMIT 1',
+    ).bind(id).first<Record<string, unknown>>();
+    if (!before) throw new ApiError(404, `상품을 찾을 수 없습니다: ${id}`, 'product_not_found');
+
+    const option = await database.prepare('SELECT id FROM product_options WHERE product_id = ? LIMIT 1').bind(id).first<{ id: string }>();
+    const inventory = await database.prepare('SELECT reserved_quantity FROM inventory WHERE product_id = ? LIMIT 1').bind(id).first<{ reserved_quantity: number }>();
+    if ((input.optionName !== undefined || input.optionValue !== undefined || input.basePrice !== undefined) && !option) {
+      throw new ApiError(409, '수정할 상품 옵션을 찾지 못했습니다.', 'incomplete_product_data');
+    }
+    if (input.stock !== undefined && !inventory) throw new ApiError(409, '수정할 재고 정보를 찾지 못했습니다.', 'incomplete_product_data');
+
+    const updates: Record<string, unknown> = {};
+    for (const key of Object.keys(PATCH_COLUMNS) as (keyof typeof PATCH_COLUMNS)[]) {
+      if (input[key as keyof typeof input] !== undefined) updates[PATCH_COLUMNS[key]] = input[key as keyof typeof input];
+    }
+    if (input.onlinePrice !== undefined) updates.supply_cost = input.onlinePrice;
+    if (input.shippingMode !== undefined) updates.shipping_fee = input.shippingMode === 'free' ? 0 : input.shippingFee;
+    const statements = [];
+    const updateEntries = Object.entries(updates);
+    if (updateEntries.length) {
+      const setSql = updateEntries.map(([column]) => `${column} = ?`).join(', ');
+      statements.push(database.prepare(`UPDATE products SET ${setSql}, updated_at = ? WHERE id = ?`).bind(...updateEntries.map(([, value]) => value), new Date().toISOString(), id));
+    }
+    const optionUpdates = [
+      ...(input.optionName !== undefined ? [['name', input.optionName] as const] : []),
+      ...(input.optionValue !== undefined ? [['value', input.optionValue] as const] : []),
+      ...(input.basePrice !== undefined ? [['price', input.basePrice] as const] : []),
+    ];
+    if (optionUpdates.length) {
+      statements.push(database.prepare(`UPDATE product_options SET ${optionUpdates.map(([column]) => `${column} = ?`).join(', ')} WHERE product_id = ?`)
+        .bind(...optionUpdates.map(([, value]) => value), id));
+    }
+    if (input.stock !== undefined) {
+      statements.push(database.prepare('UPDATE inventory SET quantity = ?, updated_at = ? WHERE product_id = ?').bind(input.stock, new Date().toISOString(), id));
+    }
+    const afterData = { ...input, shippingFee: input.shippingMode === 'free' ? 0 : input.shippingFee, requestId };
+    statements.push(database.prepare('INSERT INTO admin_audit_logs (id, actor_user_id, action, entity_type, entity_id, before_data, after_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(randomUUID(), userId, 'product_updated', 'product', id, JSON.stringify(before), JSON.stringify(afterData), new Date().toISOString()));
+
+    try {
+      await database.batch(statements);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (/reserved_quantity|inventory.*check constraint/i.test(message)) {
+        throw new ApiError(400, `이미 ${inventory?.reserved_quantity ?? 0}개가 주문에 예약되어 있어 재고를 그보다 낮출 수 없습니다.`, 'stock_below_reserved');
+      }
+      throw error;
+    }
+
+    const updated = await database.prepare(
+      'SELECT p.id, p.slug, p.name, p.category, p.short_description AS shortDescription, p.description, p.base_price AS basePrice, p.supply_cost AS supplyCost, p.shipping_fee AS shippingFee, p.shipping_bundle_quantity AS shippingBundleQuantity, p.withdrawal_restriction AS withdrawalRestriction, p.home_sort_order AS homeSortOrder, p.visibility, p.status, po.name AS optionName, po.value AS optionValue, po.price AS optionPrice, i.quantity AS stock, i.reserved_quantity AS reservedStock FROM products p LEFT JOIN product_options po ON po.product_id = p.id LEFT JOIN inventory i ON i.product_id = p.id WHERE p.id = ? LIMIT 1',
+    ).bind(id).first<Record<string, unknown>>();
+    if (!updated) throw new ApiError(500, '수정 결과를 다시 확인하지 못했습니다.', 'empty_update_result');
+    return NextResponse.json({ message: `"${String(before.name)}" 상품이 수정되었습니다.`, product: updated, requestId });
+  },
+);
+
+export const PATCH = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1' ? patchCloudflare : patchSupabase;
 
 export const DELETE = withAdminParams<{ id: string }>(
   'admin.products.delete',
