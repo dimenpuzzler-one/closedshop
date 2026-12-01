@@ -732,6 +732,17 @@ export interface AdminSettlementRow { id: string; owner: string; depth: 1 | 2; b
 
 export async function loadAdminSettlements(): Promise<{ source: AdminDataSource; settlements: AdminSettlementRow[] }> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const { results } = await gate.database.prepare(
+        'SELECT c.id, c.beneficiary_user_id, c.depth, c.commission_base, c.commission_rate, c.commission_amount, c.status, c.created_at, p.display_name FROM commissions c LEFT JOIN profiles p ON p.id = c.beneficiary_user_id ORDER BY c.created_at DESC',
+      ).all<{ id: string; beneficiary_user_id: string; depth: 1 | 2; commission_base: number; commission_rate: number; commission_amount: number; status: string; created_at: string; display_name: string | null }>();
+      return { source: 'cloudflare', settlements: results.map((row) => ({ id: row.id, owner: row.display_name ?? row.beneficiary_user_id,
+        depth: row.depth, base: row.commission_base, rate: row.commission_rate, amount: row.commission_amount, status: row.status, createdAt: row.created_at })) };
+    } catch {
+      return { source: 'unavailable', settlements: [] };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, settlements: gate.source === 'demo' ? [{ id: 'COM-001', owner: '김건엽', depth: 1, base: 1280000, rate: 0.08, amount: 102400, status: 'payable', createdAt: '2026-08-19' }, { id: 'COM-002', owner: '이정복', depth: 2, base: 654000, rate: 0.03, amount: 19620, status: 'payable', createdAt: '2026-08-19' }, { id: 'COM-003', owner: '지혜 파트너', depth: 1, base: 552000, rate: 0.08, amount: 44160, status: 'approved', createdAt: '2026-08-19' }] : [] };
   const client = gate.client;
   const { data: commissions, error } = await client.from('commissions').select('id, beneficiary_user_id, depth, commission_base, commission_rate, commission_amount, status, created_at').order('created_at', { ascending: false });
