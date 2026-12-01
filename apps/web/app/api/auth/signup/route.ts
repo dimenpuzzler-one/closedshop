@@ -6,14 +6,7 @@ import { referralCodeSchema, signupSchema } from '@closed-commerce/validation';
 import { createServerAppClient } from '@/lib/supabase-server';
 import { createDealKeyAuth, toSafeAuthResponse } from '@/lib/cloudflare/dealkey-auth';
 import { getSignupRuntimeBindings } from '@/lib/cloudflare/runtime-bindings';
-
-type ReferralRow = {
-  id: string;
-  owner_user_id: string;
-  campaign_id: string | null;
-  starts_at: string | null;
-  expires_at: string | null;
-};
+import { findActiveReferral } from '@/lib/cloudflare/referral-validation';
 
 function optionalCampaignField(value: unknown): string | null {
   return typeof value === 'string' ? value.trim().slice(0, 200) || null : null;
@@ -21,13 +14,6 @@ function optionalCampaignField(value: unknown): string | null {
 
 function invalidSignupInformation() {
   return NextResponse.json({ error: '가입 정보를 확인해 주세요.' }, { status: 400 });
-}
-
-function referralIsCurrent(referral: ReferralRow, now: number): boolean {
-  const startsAt = referral.starts_at ? Date.parse(referral.starts_at) : null;
-  const expiresAt = referral.expires_at ? Date.parse(referral.expires_at) : null;
-  return (startsAt === null || (Number.isFinite(startsAt) && startsAt <= now))
-    && (expiresAt === null || (Number.isFinite(expiresAt) && expiresAt >= now));
 }
 
 async function signupOnCloudflare(request: Request) {
@@ -84,14 +70,8 @@ async function signupOnCloudflare(request: Request) {
       return invalidSignupInformation();
     }
 
-    const referral = await bindings.commerceDatabase.prepare(`
-      SELECT r.id, r.owner_user_id, r.campaign_id, r.starts_at, r.expires_at
-      FROM referral_codes r
-      JOIN profiles p ON p.id = r.owner_user_id
-      WHERE r.code = ? AND r.status = 'active'
-      LIMIT 1
-    `).bind(normalizedCode).first<ReferralRow>();
-    if (!referral || !referral.owner_user_id || !referralIsCurrent(referral, Date.now())) {
+    const referral = await findActiveReferral(bindings.commerceDatabase, normalizedCode);
+    if (!referral) {
       return invalidSignupInformation();
     }
 

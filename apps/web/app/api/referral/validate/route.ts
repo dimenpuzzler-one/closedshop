@@ -4,6 +4,8 @@ import { createServiceRoleSupabaseClient, hasServiceRoleEnv, resolveRuntimeMode 
 import { newRequestId } from '@closed-commerce/observability';
 import { findValidReferralCode } from '@closed-commerce/referral';
 import { referralCodeSchema } from '@closed-commerce/validation';
+import { getSignupRuntimeBindings } from '@/lib/cloudflare/runtime-bindings';
+import { findActiveReferral } from '@/lib/cloudflare/referral-validation';
 
 /**
  * 회원가입 폼으로 넘어가기 전에 초대코드를 확인한다.
@@ -18,6 +20,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: '초대코드를 입력해 주세요.', requestId }, { status: 400 });
     }
     const normalizedCode = parsed.data.code.toUpperCase();
+
+    if (process.env.DEALKEY_PUBLIC_CATALOG === '1') {
+      const bindings = getSignupRuntimeBindings();
+      const ipAddress = request.headers.get('cf-connecting-ip');
+      if (!ipAddress) return NextResponse.json({ error: '초대코드를 확인할 수 없습니다.', requestId }, { status: 503 });
+      const rate = await bindings.signupRateLimiter.limit({ key: ipAddress });
+      if (!rate.success) return NextResponse.json({ error: '확인 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.', requestId }, { status: 429 });
+
+      const referral = await findActiveReferral(bindings.commerceDatabase, normalizedCode);
+      if (!referral) return NextResponse.json({ error: '현재 사용할 수 없는 초대코드입니다.', requestId }, { status: 400 });
+      return withVerifiedReferralCookie(normalizedCode, requestId);
+    }
+
     const mode = resolveRuntimeMode({ requireServiceRole: false });
 
     if (mode === 'demo') {
