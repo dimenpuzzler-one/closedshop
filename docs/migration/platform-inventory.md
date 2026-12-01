@@ -1,6 +1,6 @@
 # DealKey platform inventory for Cloudflare migration
 
-Updated: 2026-11-30. This inventory includes a restricted local-only source export. No customer records or image bytes are checked into Git.
+Updated: 2026-12-01. This inventory includes a restricted local-only source export. No customer records or image bytes are checked into Git.
 
 ## Hosting and app boundaries
 
@@ -47,7 +47,7 @@ The initial table-list API's catalog estimates showed zeros for populated tables
 
 ## Preview evidence and boundaries
 
-- 2026-12-01 unbound commerce snapshot schema follow-up: all 16 source unique constraints/indexes were read-only preflighted against D1 with zero duplicate groups, then applied through additive migration `0003_unique_constraints.sql`. Post-apply checks found 16 indexes and the same 1,016 total rows (1,010 public + 6 minimal Auth metadata). Foreign-key and CHECK constraints remain absent.
+- 2026-12-01 unbound commerce snapshot schema follow-up: all 16 source unique constraints/indexes were read-only preflighted against D1 with zero duplicate groups, then applied through additive migration `0003_unique_constraints.sql`. Post-apply checks found 16 indexes and the same 1,016 total rows (1,010 public + 6 minimal Auth metadata). A second preflight found zero violations for the declared CHECK constraints and required fields. The dedicated `cloudflare/d1/runtime_migrations/0001_runtime_constraints.sql` migration was then applied to the still-unbound D1, enforcing 40 foreign-key edges, 79 CHECK rules, and source-required NOT NULL columns. Read-only post-checks found 1,016 rows, all 16 unique indexes, and zero rows from `PRAGMA foreign_key_check`. This advances D1 schema parity only; authentication/RLS, atomic application transactions, payment behavior, freshness reconciliation, and app cutover remain incomplete.
 
 - 2026-12-01 freshness refresh: source Supabase and unbound D1 both contain 1,008 rows across the 29 public tables after an append-only import of two newer analytics events. All per-table counts match; the two imported rows were field-compared and seven mutable-table `updated_at` maxima match. The remaining 29-table full-column audit is still the 2026-12-01 prior snapshot audit; same-count field changes in tables without reliable update timestamps are not ruled out by this refresh.
 
@@ -59,7 +59,7 @@ The initial table-list API's catalog estimates showed zeros for populated tables
 ## Required work before production cutover
 
 1. Source export is complete and a local consistency check found no orphan references in the checked relations and no payment-to-order amount mismatches. The APAC D1 snapshot has matching row counts, primary-key sets, and normalized values for all 29 public tables (1,006 rows); see [the full parity audit](cloudflare-candidate-20261126.md#2026-12-01-full-snapshot-field-parity-audit). Auth metadata is minimal and excludes password hashes/provider credentials.
-2. Replace the snapshot-only schema with a runtime schema that enforces required unique, foreign-key, check and transactional behavior. The D1 snapshot is not bound to either app Worker. The separate media Worker serves the private APAC R2 bucket; 62/62 object HEAD requests currently succeed and source SHA-256 verification passed. The customer/admin candidate image URL resolver and origin binding now point at that Worker, but authenticated upload, update, delete, resize/WebP behavior and app-level data integration are still pending.
+2. The unbound full D1 now enforces the mapped source unique, foreign-key, CHECK, and required-field constraints. Application transaction semantics, auth/RLS behavior, and app adapters are still not ported. The D1 snapshot is not bound to either app Worker. The separate media Worker serves the private APAC R2 bucket; 62/62 object HEAD requests currently succeed and source SHA-256 verification passed. The customer/admin candidate image URL resolver and origin binding now point at that Worker, but authenticated upload, update, delete, resize/WebP behavior and app-level data integration are still pending.
 3. Build a nonproduction integration environment with synthetic accounts, products, inventory, and payment callbacks. Never attach the production PayDataKR key or production write credentials to the public compatibility previews.
 4. Before cutover, reconcile the 1,006 public rows, 6 Auth identities, and 62 image objects, including orders, payments, refunds and commissions; compare constraints, totals, timestamps, IDs, and application-level behavior. Current row/field parity is documented above, but Auth credentials and runtime behavior are not migrated.
 5. Validate webhooks, duplicate callbacks, refunds, stale-order expiry, stock contention, admin actions, restore procedure, and customer login on the candidate.
