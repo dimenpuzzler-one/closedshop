@@ -1,5 +1,14 @@
 # Dealkey(딜키) 핸드오프 문서
 
+## 2026-12-01 migration checkpoint
+
+- **Verified complete on preview:** public catalog projection and anonymous bounded analytics; customer signup/referral, Better Auth sessions, account/order reads, owner-scoped addresses, entitlement-gated cart quotes, and D1 inventory/coupon reservation guards. Synthetic account data used in prior flow checks was removed. A full D1 source snapshot and R2 media copy exist; neither is the production source of truth.
+- **Admin:** isolated `dealkey-admin-compatibility-preview` has Better Auth D1 session wiring and role-gated legacy-password JIT candidate. Only reachability and invalid synthetic login were checked. No real admin credential was used; Better Auth user/session/account counts remain zero. The auth gate recognizes Cloudflare mode, but all legacy admin data API handlers still return `503 cloudflare_data_not_migrated`; the admin UI is not functional against D1.
+- **Payments:** customer order creation/callback candidate is fail-closed without preview payment credentials. No provider sandbox callback/refund was completed. Do not copy production PayDataKR secrets to the public preview.
+- **Production:** DealKey web/admin remain on Vercel and Supabase; DNS is unchanged. Keep both until customer and admin parity, account continuity, payment/refund, recovery, and rollback are verified. No project deletion or cutover is authorized by preview evidence.
+- **Next work:** (1) port read-only admin routes and dashboard to D1 behind the existing Cloudflare runtime branch, (2) use a dedicated nonproduction admin identity for real session/JIT tests, (3) port carefully scoped admin writes/audit with synthetic records, (4) verify payment sandbox and rollback, then reassess cutover. If credentials or a sandbox are unavailable, record that blocker and continue independent read-only work.
+- **Current code reference:** main `7672248` contains the admin auth candidate. The admin Worker version `2f549864-dc4b-4bdd-acef-8b4db97f5062` predates current data-route implementation needs; it is not a functional admin migration.
+
 ## Cloudflare 이전 진행 상황 (2026-11-30)
 
 ### 2026-12-01 preview 진행 기록
