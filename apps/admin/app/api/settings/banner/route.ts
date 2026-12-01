@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { logServerError, logServerEvent } from '@closed-commerce/observability';
 import { homeBannerCommitSchema } from '@closed-commerce/validation';
-import { ApiError, demoResponse, failFromSupabase, readJson, withAdmin } from '@/lib/route-handler';
+import { ApiError, demoResponse, failFromSupabase, readJson, withAdmin, withCloudflareAdmin } from '@/lib/route-handler';
 
 const IMAGE_BUCKET = 'product-images';
 const MAX_BANNER_BYTES = 20 * 1024 * 1024;
@@ -19,7 +19,7 @@ function isBannerPath(path: unknown): path is string {
 }
 
 /** 배너 파일도 Vercel Function을 거치지 않고 Storage로 직접 올린다(4.5MB 본문 한도 회피). */
-export const POST = withAdmin(
+const postSupabase = withAdmin(
   'admin.settings.banner.prepare',
   async ({ requestId, client }, request) => {
     const body = (await readJson(request)) as { mimeType?: unknown; byteSize?: unknown };
@@ -43,7 +43,7 @@ export const POST = withAdmin(
 );
 
 /** 업로드된 객체를 확인한 뒤 홈 배너 목록에 추가한다. 기존 배너는 그대로 둔다. */
-export const PUT = withAdmin(
+const putSupabase = withAdmin(
   'admin.settings.banner.commit',
   async ({ requestId, client, userId }, request) => {
     const parsed = homeBannerCommitSchema.safeParse(await readJson(request));
@@ -115,7 +115,7 @@ export const PUT = withAdmin(
 );
 
 /** 직접 업로드 뒤 DB 등록이 끝나지 않은 객체만 정리한다. 등록된 배너 파일은 절대 지우지 않는다. */
-export const DELETE = withAdmin(
+const deleteSupabase = withAdmin(
   'admin.settings.banner.cleanup',
   async ({ requestId, client }, request) => {
     const body = (await readJson(request)) as { paths?: unknown };
@@ -144,3 +144,57 @@ export const DELETE = withAdmin(
   },
   { demo: (requestId) => demoResponse(requestId, { message: '정리할 파일이 없습니다.' }) },
 );
+
+const postCloudflare = withCloudflareAdmin('admin.settings.banner.prepare.cloudflare', async ({ requestId, database }, request) => {
+  const body = await readJson(request) as { mimeType?: unknown; byteSize?: unknown };
+  const mimeType = typeof body.mimeType === 'string' ? body.mimeType : '';
+  const byteSize = typeof body.byteSize === 'number' && Number.isSafeInteger(body.byteSize) ? body.byteSize : 0;
+  if (!ALLOWED_IMAGE_TYPES.has(mimeType)) throw new ApiError(400, 'JPG, PNG, WEBP 이미지만 올릴 수 있습니다.', 'unsupported_image_type');
+  if (byteSize <= 0 || byteSize > MAX_BANNER_BYTES) throw new ApiError(400, '배너 이미지는 20MB 이하여야 합니다.', 'image_too_large');
+  const count = await database.prepare('SELECT COUNT(*) AS count FROM home_banners').first<{ count: number }>();
+  if ((count?.count ?? 0) >= MAX_HOME_BANNERS) throw new ApiError(409, `홈 배너는 최대 ${MAX_HOME_BANNERS}장까지 등록할 수 있습니다.`, 'banner_limit_reached');
+  const path = `${BANNER_PREFIX}${randomUUID()}.${extensionFor(mimeType)}`;
+  return NextResponse.json({ upload: { path }, uploadMode: 'worker', requestId });
+});
+
+const putCloudflare = withCloudflareAdmin('admin.settings.banner.commit.cloudflare', async ({ requestId, database, productImages, userId }, request) => {
+  const parsed = homeBannerCommitSchema.safeParse(await readJson(request));
+  if (!parsed.success) throw new ApiError(400, '배너 입력값이 올바르지 않습니다.', 'validation_failed', parsed.error.flatten());
+  const { path, altText, sortOrder, width, height } = parsed.data;
+  if (!isBannerPath(path)) throw new ApiError(400, '배너 저장 경로가 올바르지 않습니다.', 'invalid_storage_path');
+  const object = await productImages.head(path);
+  if (!object) throw new ApiError(409, 'R2에서 업로드된 배너를 확인하지 못했습니다.', 'upload_not_found');
+  const existing = await database.prepare('SELECT id FROM home_banners WHERE image_path = ? LIMIT 1').bind(path).first<{ id: string }>();
+  if (existing) return NextResponse.json({ message: '이미 등록된 홈 배너입니다.', banner: { id: existing.id }, requestId });
+  const count = await database.prepare('SELECT COUNT(*) AS count FROM home_banners').first<{ count: number }>();
+  if ((count?.count ?? 0) >= MAX_HOME_BANNERS) {
+    await productImages.delete(path);
+    throw new ApiError(409, `홈 배너는 최대 ${MAX_HOME_BANNERS}장까지 등록할 수 있습니다.`, 'banner_limit_reached');
+  }
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  const banner = { id, image_path: path, alt_text: altText, sort_order: sortOrder, is_active: 1, width: width ?? null, height: height ?? null };
+  await database.batch([
+    database.prepare('INSERT INTO home_banners (id, image_path, alt_text, sort_order, is_active, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, path, altText, sortOrder, 1, width ?? null, height ?? null, now),
+    database.prepare('INSERT INTO admin_audit_logs (id, actor_user_id, action, entity_type, entity_id, after_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(randomUUID(), userId, 'home_banner_created', 'home_banner', id, JSON.stringify({ ...banner, requestId }), now),
+  ]);
+  return NextResponse.json({ message: '홈 배너를 추가했습니다.', banner, requestId });
+});
+
+const deleteCloudflare = withCloudflareAdmin('admin.settings.banner.cleanup.cloudflare', async ({ requestId, database, productImages }, request) => {
+  const body = await readJson(request) as { paths?: unknown };
+  const requested = Array.isArray(body.paths) ? [...new Set(body.paths.filter(isBannerPath))].slice(0, MAX_HOME_BANNERS) : [];
+  if (!requested.length) return NextResponse.json({ message: '정리할 파일이 없습니다.', requestId });
+  const placeholders = requested.map(() => '?').join(', ');
+  const { results: registered } = await database.prepare(`SELECT image_path FROM home_banners WHERE image_path IN (${placeholders})`).bind(...requested).all<{ image_path: string }>();
+  const protectedPaths = new Set(registered.map((row) => row.image_path));
+  const removable = requested.filter((path) => !protectedPaths.has(path));
+  if (removable.length) await productImages.delete(removable);
+  return NextResponse.json({ message: `미완료 배너 파일 ${removable.length}개를 정리했습니다.`, requestId });
+});
+
+export const POST = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1' ? postCloudflare : postSupabase;
+export const PUT = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1' ? putCloudflare : putSupabase;
+export const DELETE = process.env.DEALKEY_ADMIN_CLOUDFLARE === '1' ? deleteCloudflare : deleteSupabase;

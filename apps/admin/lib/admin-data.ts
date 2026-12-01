@@ -310,6 +310,28 @@ export async function loadHomeCategoryNames(): Promise<{ source: AdminDataSource
 /** 홈페이지 꾸미기 화면은 비노출 배너까지 전부 보여줘야 한다. */
 export async function loadHomeBanners(): Promise<{ source: AdminDataSource; banners: AdminHomeBanner[] }> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const { results } = await gate.database.prepare(
+        'SELECT id, image_path, alt_text, sort_order, is_active, width, height FROM home_banners ORDER BY sort_order, created_at',
+      ).all<{ id: string; image_path: string; alt_text: string | null; sort_order: number; is_active: number; width: number | null; height: number | null }>();
+      return {
+        source: 'cloudflare',
+        banners: results.map((banner) => ({
+          id: banner.id,
+          imagePath: banner.image_path,
+          imageUrl: getProductImageUrl(banner.image_path, ''),
+          altText: banner.alt_text ?? '',
+          sortOrder: banner.sort_order,
+          isActive: Boolean(banner.is_active),
+          width: banner.width ?? undefined,
+          height: banner.height ?? undefined,
+        })),
+      };
+    } catch {
+      return { source: 'unavailable', banners: [] };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, banners: [] };
   const client = gate.client;
   const { data, error } = await client

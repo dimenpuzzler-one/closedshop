@@ -6,7 +6,6 @@ import Image from 'next/image';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { createBrowserSupabaseClient } from '@closed-commerce/db';
 import type { Product } from '@closed-commerce/types';
 import type { AdminHomeBanner, AdminStoreSettings } from '@/lib/admin-data';
 import { HomeProductOrderEditor } from './home-product-order-editor';
@@ -241,13 +240,24 @@ export function HomepageBuilder({ settings, banners, products, categories, edita
       }
 
       try {
-        const storage = createBrowserSupabaseClient().storage.from('product-images');
-        const { error: storageError } = await storage.uploadToSignedUrl(prepared.upload.path, prepared.upload.token, file, {
-          contentType: file.type,
-          cacheControl: '31536000',
-          upsert: false,
-        });
-        if (storageError) throw new Error(`배너 이미지를 올리지 못했습니다: ${storageError.message}`);
+        if (prepared.uploadMode === 'worker') {
+          const uploadBody = new FormData();
+          uploadBody.set('path', prepared.upload.path);
+          uploadBody.set('file', file);
+          const uploadResponse = await fetch('/api/settings/banner/upload', { method: 'POST', body: uploadBody });
+          const uploaded = await readResponse(uploadResponse);
+          if (!uploadResponse.ok) throw new Error(describeFailure(uploadResponse, uploaded));
+        } else {
+          if (!prepared.upload.token) throw new Error('서명 업로드 토큰이 없습니다.');
+          const { createBrowserSupabaseClient } = await import('@closed-commerce/db');
+          const storage = createBrowserSupabaseClient().storage.from('product-images');
+          const { error: storageError } = await storage.uploadToSignedUrl(prepared.upload.path, prepared.upload.token, file, {
+            contentType: file.type,
+            cacheControl: '31536000',
+            upsert: false,
+          });
+          if (storageError) throw new Error(`배너 이미지를 올리지 못했습니다: ${storageError.message}`);
+        }
 
         const commitResponse = await fetch('/api/settings/banner', {
           method: 'PUT',

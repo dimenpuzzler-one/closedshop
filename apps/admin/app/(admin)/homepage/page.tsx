@@ -8,11 +8,14 @@ export default async function AdminHomepagePage() {
     loadAdminProducts(),
     loadHomeCategoryNames(),
   ]);
-  const source = settings.source === 'supabase' && bannerResult.source === 'supabase' && productResult.source === 'supabase' && categoryResult.source === 'supabase'
-    ? 'supabase'
-    : settings.source === 'unavailable' || bannerResult.source === 'unavailable' || productResult.source === 'unavailable' || categoryResult.source === 'unavailable'
-      ? 'unavailable'
-      : 'demo';
+  const sources = [settings.source, bannerResult.source, productResult.source, categoryResult.source];
+  const source = sources.every((value) => value === 'cloudflare')
+    ? 'cloudflare'
+    : sources.every((value) => value === 'supabase')
+      ? 'supabase'
+      : sources.some((value) => value === 'unavailable')
+        ? 'unavailable'
+        : 'demo';
 
   return (
     <>
@@ -22,14 +25,14 @@ export default async function AdminHomepagePage() {
           <h1>홈페이지 꾸미기</h1>
           <p className="muted">배너·화면 스타일·상품 진열 순서를 관리하고 PC/모바일 화면을 미리 확인합니다.</p>
         </div>
-        <span className={`badge ${source === 'supabase' ? 'badge-success' : 'badge-warning'}`}>{source}</span>
+        <span className={`badge ${source === 'supabase' || source === 'cloudflare' ? 'badge-success' : 'badge-warning'}`}>{source}</span>
       </div>
 
-      {source !== 'supabase' ? (
+      {source === 'unavailable' || source === 'demo' ? (
         <div className="admin-note">Supabase 연결과 홈 배너 테이블이 준비되면 실제 배너를 관리할 수 있습니다.</div>
       ) : null}
 
-      <HomepageBuilder settings={settings} banners={bannerResult.banners} products={productResult.products} categories={categoryResult.categories} editable={source === 'supabase'} />
+      <HomepageBuilder settings={settings} banners={bannerResult.banners} products={productResult.products} categories={categoryResult.categories} editable={source === 'supabase' || source === 'cloudflare'} />
     </>
   );
 }

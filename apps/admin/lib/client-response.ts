@@ -9,7 +9,8 @@ export interface ApiResult {
   code?: string;
   requestId?: string;
   productId?: string;
-  upload?: { path: string; token: string };
+  upload?: { path: string; token?: string };
+  uploadMode?: 'signed' | 'worker';
   details?: ValidationDetails;
 }
 
