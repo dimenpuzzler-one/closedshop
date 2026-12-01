@@ -18,7 +18,8 @@
 
 - 고객 Worker Cloudflare 전용 경로(`/api/analytics`)가 `dealkey-public-catalog`의 `anonymous_analytics_events`에 익명 이벤트를 저장하도록 추가했다. 사용자 ID는 요청에서 받지 않고, 속성은 scalar 20개·키 64자·문자열 256자로 제한한다. IP는 저장하지 않으며 Cloudflare Rate Limiting binding으로 IP당 위치별 120회/분 근사 제한을 적용한다.
 - 원격 공개 카탈로그 D1에는 `0003_anonymous_analytics.sql`을 적용했다. 이것은 전체 commerce D1이 아니며, 기존 사용자 식별 분석 이벤트는 `dealkey-commerce` 스냅샷에 그대로 있다. 익명 이벤트 경로와 과거 사용자 이벤트는 아직 통합되지 않았다.
-- Next build/typecheck, vinext Worker build, `cf deploy --dry-run`은 통과했다. 아직 Worker 배포와 live 이벤트 write/readback은 검증 전이다. Vercel의 Supabase 경로는 유지되고, 고객/admin production, 결제·회원 권한, DNS는 바뀌지 않았다.
+- Next build/typecheck, vinext Worker build, `cf deploy --dry-run`은 통과했다. Candidate branch commit `f2d65d1` was deployed only to `dealkey-compatibility-preview` as version `985567bd-c271-4664-ac7f-d862cd745cd7`. A synthetic `POST /api/analytics` returned 200; D1 readback matched event name, referral, UTM and properties. The temporary row was deleted and readback confirmed zero matching verification rows. Rate-limit configuration is present, but its throttling threshold was not load-tested.
+- Vercel's Supabase path is unchanged, and customer/admin production, payments, member authorization, DNS and the full commerce D1 binding were not changed.
 
 ---
 
