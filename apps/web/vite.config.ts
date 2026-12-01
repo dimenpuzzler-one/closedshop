@@ -11,6 +11,8 @@ export default defineConfig({
     alias: {
       '@/lib/cloudflare/runtime-bindings': path.resolve(appDirectory, 'lib/cloudflare/runtime-bindings-cf.ts'),
       '@/lib/supabase-server': path.resolve(appDirectory, 'lib/cloudflare/supabase-server-cf.ts'),
+      '@/lib/order-service': path.resolve(appDirectory, 'lib/cloudflare/order-service.ts'),
+      '@/lib/paydatakr-config': path.resolve(appDirectory, 'lib/cloudflare/paydatakr-config-cf.ts'),
       '@closed-commerce/db': path.resolve(appDirectory, 'lib/cloudflare/db-runtime.ts'),
       '@supabase/ssr': path.resolve(appDirectory, 'lib/cloudflare/supabase-ssr-stub.ts'),
     },

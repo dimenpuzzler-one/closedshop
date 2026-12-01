@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { resolveRuntimeMode } from '@closed-commerce/db';
 import { logServerError, logServerEvent, newRequestId } from '@closed-commerce/observability';
 import { orderCreateSchema } from '@closed-commerce/validation';
-import { createServerAppClient } from '@/lib/supabase-server';
+import { createServerAppClient, getRequestUser } from '@/lib/supabase-server';
 import { prepareOrder, OrderServiceError } from '@/lib/order-service';
 import { payDataKrConfigured } from '@/lib/paydatakr-config';
 
@@ -30,6 +30,23 @@ export async function POST(request: Request) {
       );
     }
     const input = parsed.data;
+
+    if (process.env.DEALKEY_PUBLIC_CATALOG === '1') {
+      const user = await getRequestUser();
+      if (!user) return NextResponse.json({ error: '로그인 후 주문해 주세요.', requestId }, { status: 401 });
+      if (!payDataKrConfigured()) {
+        logServerError('web.orders.create', requestId, new Error('paydatakr not configured'), { stage: 'config', runtime: 'cloudflare-d1' });
+        return NextResponse.json({ error: '결제 설정이 완료되지 않았습니다. 잠시 후 다시 시도해 주세요.', requestId }, { status: 503 });
+      }
+      try {
+        const result = await prepareOrder(input, user.id, requestId);
+        return NextResponse.json({ ...result, requestId });
+      } catch (caught) {
+        if (caught instanceof OrderServiceError) return NextResponse.json({ error: caught.message, requestId }, { status: caught.status });
+        logServerError('web.orders.create', requestId, caught, { stage: 'cloudflare_d1', userId: user.id });
+        return NextResponse.json({ error: '주문을 처리하지 못했습니다.', requestId }, { status: 500 });
+      }
+    }
 
     if (mode === 'unavailable') {
       // 운영에서 환경변수가 빠진 상태. 예전에는 조용히 데모로 넘어가
