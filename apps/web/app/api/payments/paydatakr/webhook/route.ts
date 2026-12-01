@@ -5,7 +5,9 @@ import {
   PAYDATAKR_SUCCESS,
 } from '@closed-commerce/payment';
 import { logServerError, logServerEvent, newRequestId } from '@closed-commerce/observability';
-import { finalizePayDataKrOrder } from '@/lib/order-service';
+import { finalizePayDataKrOrder as finalizeSupabasePayDataKrOrder } from '@/lib/order-service';
+import { finalizePayDataKrOrder as finalizeCloudflarePayDataKrOrder } from '@/lib/cloudflare/order-service';
+import { selectOrderBackend } from '@/lib/order-service-runtime';
 
 function acknowledgement(result: '0000' | '9999'): Response {
   return new Response(`result=${result}`, {
@@ -34,7 +36,11 @@ export async function POST(request: Request) {
       return acknowledgement('0000');
     }
 
-    await finalizePayDataKrOrder({ result: body, source: 'webhook' }, requestId);
+    const backend = selectOrderBackend(process.env.DEALKEY_PUBLIC_CATALOG,
+      { finalizePayDataKrOrder: finalizeCloudflarePayDataKrOrder },
+      { finalizePayDataKrOrder: finalizeSupabasePayDataKrOrder },
+    );
+    await backend.finalizePayDataKrOrder({ result: body, source: 'webhook' }, requestId);
     return acknowledgement('0000');
   } catch (error) {
     logServerError('payment.paydatakr.webhook', requestId, error, { stage: 'unhandled' });

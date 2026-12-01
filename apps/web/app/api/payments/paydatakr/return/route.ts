@@ -7,7 +7,9 @@ import {
   PAYDATAKR_SUCCESS,
 } from '@closed-commerce/payment';
 import { logServerError, logServerEvent, newRequestId } from '@closed-commerce/observability';
-import { finalizePayDataKrOrder, OrderServiceError } from '@/lib/order-service';
+import { finalizePayDataKrOrder as finalizeSupabasePayDataKrOrder, OrderServiceError as SupabaseOrderServiceError } from '@/lib/order-service';
+import { finalizePayDataKrOrder as finalizeCloudflarePayDataKrOrder, OrderServiceError as CloudflareOrderServiceError } from '@/lib/cloudflare/order-service';
+import { selectOrderBackend } from '@/lib/order-service-runtime';
 
 /** 한국결제데이터 SDK callback(JSON)과 구형 returnUrl(form POST)을 모두 받는다. */
 export async function POST(request: Request) {
@@ -61,12 +63,16 @@ export async function POST(request: Request) {
       return jsonMode ? jsonResponse(failure) : redirectTo({ ...failure, requestId });
     }
 
-    const finalized = await finalizePayDataKrOrder({ result: raw, source: 'return' }, requestId);
+    const backend = selectOrderBackend(process.env.DEALKEY_PUBLIC_CATALOG,
+      { finalizePayDataKrOrder: finalizeCloudflarePayDataKrOrder },
+      { finalizePayDataKrOrder: finalizeSupabasePayDataKrOrder },
+    );
+    const finalized = await backend.finalizePayDataKrOrder({ result: raw, source: 'return' }, requestId);
     return jsonMode
       ? jsonResponse({ status: 'paid', orderNumber: finalized.orderNumber })
       : redirectTo({ status: 'paid', orderNumber: finalized.orderNumber, requestId });
   } catch (error) {
-    if (error instanceof OrderServiceError) {
+    if (error instanceof SupabaseOrderServiceError || error instanceof CloudflareOrderServiceError) {
       logServerError('payment.paydatakr.return', requestId, error, { stage: 'finalize', status: error.status });
       return jsonMode
         ? jsonResponse({ status: error.status === 409 ? 'processing' : 'failed', message: error.message }, error.status)

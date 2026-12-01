@@ -4,6 +4,12 @@ Updated: 2026-12-01
 
 ## Cloudflare preview implementation — 2026-12-01
 
+### Explicit order backend routing — 2026-12-01
+
+- Order creation and both PayDataKR success callbacks now select the D1 service explicitly when `DEALKEY_PUBLIC_CATALOG=1`; other runtimes keep the Supabase service. This makes the Cloudflare route contract independent of the Vite alias that already substitutes the D1 implementation in Worker builds.
+- Added routing tests for the Cloudflare flag and non-Cloudflare defaults. `pnpm check` passed all 44 tasks, the focused selector suite passed 5/5, and `pnpm --filter web exec vite build` succeeded. The Worker build still emits existing middleware-convention and Vite dynamic-import warnings.
+- This does not enable payments: PayDataKR secrets are intentionally absent from preview, so checkout remains 503 before order creation. No sandbox or live payment, Cloudflare preview deployment, production binding, Vercel setting, D1 row, or DNS change was made in this step. Complete sandbox callback/idempotency checks before enabling provider secrets.
+
 ### Order and payment candidate — 2026-12-01
 
 - Added a Cloudflare D1 implementation for customer order preparation and PayDataKR return/webhook finalization. It recalculates prices, shipping, promotions and referral attribution from D1, reserves inventory and creates the order/items in one D1 batch, re-queries PayDataKR before marking a payment paid, and records commissions, promotion redemption and analytics as follow-up work.

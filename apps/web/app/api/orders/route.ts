@@ -3,7 +3,9 @@ import { resolveRuntimeMode } from '@closed-commerce/db';
 import { logServerError, logServerEvent, newRequestId } from '@closed-commerce/observability';
 import { orderCreateSchema } from '@closed-commerce/validation';
 import { createServerAppClient, getRequestUser } from '@/lib/supabase-server';
-import { prepareOrder, OrderServiceError } from '@/lib/order-service';
+import { prepareOrder as prepareSupabaseOrder, OrderServiceError as SupabaseOrderServiceError } from '@/lib/order-service';
+import { prepareOrder as prepareCloudflareOrder, OrderServiceError as CloudflareOrderServiceError } from '@/lib/cloudflare/order-service';
+import { selectOrderBackend } from '@/lib/order-service-runtime';
 import { payDataKrConfigured } from '@/lib/paydatakr-config';
 
 export async function POST(request: Request) {
@@ -39,10 +41,14 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: '결제 설정이 완료되지 않았습니다. 잠시 후 다시 시도해 주세요.', requestId }, { status: 503 });
       }
       try {
-        const result = await prepareOrder(input, user.id, requestId);
+        const backend = selectOrderBackend(process.env.DEALKEY_PUBLIC_CATALOG,
+          { prepareOrder: prepareCloudflareOrder },
+          { prepareOrder: prepareSupabaseOrder },
+        );
+        const result = await backend.prepareOrder(input, user.id, requestId);
         return NextResponse.json({ ...result, requestId });
       } catch (caught) {
-        if (caught instanceof OrderServiceError) return NextResponse.json({ error: caught.message, requestId }, { status: caught.status });
+        if (caught instanceof SupabaseOrderServiceError || caught instanceof CloudflareOrderServiceError) return NextResponse.json({ error: caught.message, requestId }, { status: caught.status });
         logServerError('web.orders.create', requestId, caught, { stage: 'cloudflare_d1', userId: user.id });
         return NextResponse.json({ error: '주문을 처리하지 못했습니다.', requestId }, { status: 500 });
       }
@@ -67,11 +73,11 @@ export async function POST(request: Request) {
       try {
         logServerEvent('web.orders.create', requestId, { stage: 'start', userId: data.user.id, itemCount: input.items.length });
         // 주문만 만들고 재고를 잡는다. 결제는 한국결제데이터 인증창을 거쳐 결과 URL에서 확정된다.
-        const result = await prepareOrder(input, data.user.id, requestId);
+        const result = await prepareSupabaseOrder(input, data.user.id, requestId);
         // 서버가 검증한 인증결제 form 필드만 내려준다. Pay Key는 응답에 포함하지 않는다.
         return NextResponse.json({ ...result, requestId });
       } catch (caught) {
-        if (caught instanceof OrderServiceError) {
+        if (caught instanceof SupabaseOrderServiceError) {
           logServerError('web.orders.create', requestId, caught, { stage: 'order_service', status: caught.status, userId: data.user.id });
           return NextResponse.json({ error: caught.message, requestId }, { status: caught.status });
         }
