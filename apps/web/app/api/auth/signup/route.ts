@@ -19,6 +19,10 @@ function optionalCampaignField(value: unknown): string | null {
   return typeof value === 'string' ? value.trim().slice(0, 200) || null : null;
 }
 
+function invalidSignupInformation() {
+  return NextResponse.json({ error: '가입 정보를 확인해 주세요.' }, { status: 400 });
+}
+
 function referralIsCurrent(referral: ReferralRow, now: number): boolean {
   const startsAt = referral.starts_at ? Date.parse(referral.starts_at) : null;
   const expiresAt = referral.expires_at ? Date.parse(referral.expires_at) : null;
@@ -77,7 +81,7 @@ async function signupOnCloudflare(request: Request) {
         .bind(normalizedEmail).first<{ id: string }>(),
     ]);
     if (legacyIdentity || localIdentity) {
-      return NextResponse.json({ error: '이미 사용 중인 이메일이거나 가입 정보를 확인할 수 없습니다.' }, { status: 409 });
+      return invalidSignupInformation();
     }
 
     const referral = await bindings.commerceDatabase.prepare(`
@@ -88,7 +92,7 @@ async function signupOnCloudflare(request: Request) {
       LIMIT 1
     `).bind(normalizedCode).first<ReferralRow>();
     if (!referral || !referral.owner_user_id || !referralIsCurrent(referral, Date.now())) {
-      return NextResponse.json({ error: '현재 사용할 수 없는 Referral Code입니다.' }, { status: 400 });
+      return invalidSignupInformation();
     }
 
     const auth = createDealKeyAuth({
@@ -102,7 +106,7 @@ async function signupOnCloudflare(request: Request) {
       headers: request.headers,
       asResponse: true,
     });
-    if (!created.ok) return NextResponse.json({ error: '회원가입을 완료하지 못했습니다. 입력 정보를 확인해 주세요.' }, { status: 409 });
+    if (!created.ok) return invalidSignupInformation();
 
     const payload: unknown = await created.clone().json().catch(() => null);
     const candidateUser = typeof payload === 'object' && payload !== null && 'user' in payload ? payload.user : null;
