@@ -18,6 +18,8 @@ Updated: 2026-12-01
 
 ## Current evidence
 
+- 2026-12-01 read-only Vercel CLI inspection resolved `apps/web` to the intended `closed-commerce-web` project. The PayDataKR public key and server key, webhook secret, Supabase service key, and related URLs are configured for `production` only; no Preview target is listed. Never copy these production payment credentials to the public Cloudflare preview. The current Cloudflare `/api/orders` route returns 503 when payment is unconfigured, and no D1 order reservation or payment flow has been implemented yet. Continue with a provider sandbox account/credentials and D1 transactional order flow; keep production payment disabled until sandbox verification is complete.
+
 - The production Supabase project `uoqudjsmeqgdkijcltpp` is currently `ACTIVE_HEALTHY` in `ap-northeast-2`.
 - The commerce D1 snapshot is bound only to the customer candidate Worker for the referral/signup paths above; it is not bound to the admin or production Worker. It contains six minimal Auth identity records and other copied business data, but no password hashes or provider credentials.
 - The imported `auth_users` table is a minimal snapshot (`id`, `email`, confirmation timestamp, created/updated and last-sign-in timestamps). It is not directly interchangeable with Better Auth's complete user model or its `account` and `session` models.
