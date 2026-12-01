@@ -7,6 +7,7 @@
 - 주문/결제 후보 코드를 추가했다: Cloudflare D1에서 가격·배송·쿠폰·추천인 자격을 다시 계산하고 재고 예약+주문+항목을 batch로 저장하며, PayDataKR callback/webhook은 Pay Key 재조회·금액 검증 후 결제를 확정한다. Cloudflare용 callback 설정은 preview origin에서 생성한다. 운영 PayDataKR 키는 preview로 옮기지 않았고, `/api/orders`는 결제 환경변수가 없으면 503으로 닫힌다. 실제 callback 및 결제는 아직 검증하지 않았다.
 - 격리 APAC `dealkey-commerce` D1에 전용 경로의 additive migration `cloudflare/d1/commerce_migrations/0001_order_inventory_guard.sql`만 적용했다. 트리거 4개와 인덱스 1개, migration tracker 기록을 읽기 전용 확인했다. 적용 후 주문 78건·주문항목 111건·결제 5건·재고 14건·쿠폰사용 0건이었다. 이번 적용 전 행 수 스냅샷은 없으므로 전후 동일하다고 단정하지 않는다. 신규 Worker 코드는 배포하지 않았고 Supabase/Vercel 운영, DNS, 실제 결제는 건드리지 않았다.
 - 주문 코드 lint/typecheck, commerce 15 tests, Cloudflare dry-run 및 SQLite synthetic constraint 시나리오는 통과했다. 다만 provider sandbox, 실결제 callback, 환불, 관리자 parity, 기존 계정 JIT 로그인 및 production cutover는 남아 있다.
+- preview Worker는 `60e2e267-14ad-4407-987c-c6a05676ff25`로 배포했다. `/`·`/products` 200, 유효한 형식의 비인증 주문 요청 401을 확인했다. Worker secret은 `AUTH_SECRET`, `SUPABASE_AUTH_PUBLISHABLE_KEY`뿐이며 PayDataKR 키가 없어 실제 결제는 불가능하다. 인증된 요청의 결제설정 503 응답은 별도 세션을 만들지 않아 런타임에서 확인하지 않았다.
 
 - 메인 `c39e3b7`에서 Better Auth 로그인 후 마이페이지·주문 내역·주소록·장바구니 견적을 D1로 읽거나 저장하도록 추가했다. 운영 Worker/DNS/Vercel/Supabase는 변경하지 않았다.
 - 새 synthetic 계정으로 referral 검증→가입→세션→마이페이지→주문내역→회원가 견적을 확인했다. 주소록은 두 건 저장→기본 주소 변경→한 건 삭제를 확인했다. 견적은 로그인/활성 추천자격이 있는 경우 가격 한 줄을 반환했다. 두 synthetic 계정은 관련 Commerce/Auth D1 행을 모두 제거했고, 테스트 ID별 잔여 행이 0임을 확인했다.
