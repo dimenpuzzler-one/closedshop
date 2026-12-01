@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { apiErrorBody, logServerError, logServerEvent, newRequestId } from '@closed-commerce/observability';
 import type { AppSupabaseClient } from '@closed-commerce/db';
 import { getAdminContext } from '@/lib/admin-auth';
+import { getAdminAuthBindings } from '@/lib/cloudflare/runtime-bindings';
 
 /**
  * 관리자 API 8개가 모두 같은 4줄(파싱 → 컨텍스트 → demo 분기 → 권한 분기)을
@@ -91,6 +92,32 @@ export function withAdminParams<P extends Record<string, string>>(
   return async function route(request: Request, segment: { params: Promise<P> }): Promise<NextResponse> {
     const requestId = newRequestId();
     return runGuarded(scope, requestId, options, async (context) => handler(context, request, await segment.params));
+  };
+}
+
+/** D1-backed mutation wrapper for routes ported to the isolated Cloudflare admin candidate. */
+export function withCloudflareAdmin(
+  scope: string,
+  handler: (context: { requestId: string; database: import('@/lib/cloudflare/d1-types').D1Database; userId: string }, request: Request) => Promise<NextResponse>,
+) {
+  return async function route(request: Request): Promise<NextResponse> {
+    const requestId = newRequestId();
+    try {
+      const context = await getAdminContext();
+      if (context.mode !== 'cloudflare') {
+        const status = context.mode === 'unauthorized' ? 401 : 503;
+        return jsonError(requestId, status, context.mode === 'unauthorized' ? context.message : 'Cloudflare 관리자 API를 사용할 수 없습니다.', { code: context.mode });
+      }
+      logServerEvent(scope, requestId, { stage: 'start', userId: context.userId });
+      return await handler({ requestId, database: getAdminAuthBindings().commerceDatabase, userId: context.userId }, request);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        logServerError(scope, requestId, error, { stage: 'handled', status: error.status, code: error.code });
+        return jsonError(requestId, error.status, error.message, { code: error.code, details: error.details });
+      }
+      logServerError(scope, requestId, error, { stage: 'unhandled' });
+      return jsonError(requestId, 500, '서버에서 처리하지 못했습니다. 화면에 표시된 오류 번호를 알려주시면 로그를 찾을 수 있습니다.', { code: 'unhandled' });
+    }
   };
 }
 
