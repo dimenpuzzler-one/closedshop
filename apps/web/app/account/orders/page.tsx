@@ -20,7 +20,7 @@ const statusLabel: Record<string, string> = {
 };
 
 export default async function OrdersPage() {
-  if (hasSupabaseEnv() && !(await getRequestUser())) redirect('/login');
+  if ((process.env.DEALKEY_PUBLIC_CATALOG === '1' || hasSupabaseEnv()) && !(await getRequestUser())) redirect('/login');
 
   const [result, displayName] = await Promise.all([loadMemberOrders(), loadMemberDisplayName()]);
   return (

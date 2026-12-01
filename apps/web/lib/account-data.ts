@@ -7,9 +7,11 @@ import {
   hasSupabaseEnv,
 } from '@closed-commerce/db';
 import { createServerAppClient, getRequestUser } from '@/lib/supabase-server';
+import { getCommerceDatabase } from '@/lib/cloudflare/runtime-bindings';
 
 export type AccountDataSource =
   | 'supabase'
+  | 'cloudflare'
   | 'demo'
   | 'unavailable'
   | 'unauthenticated';
@@ -123,6 +125,13 @@ const DEMO_ACCOUNT_DATA: MyPageData = {
 
 /** 주문 조회 화면 제목에 사용할 현재 회원 이름. */
 export async function loadMemberDisplayName(): Promise<string | null> {
+  if (process.env.DEALKEY_PUBLIC_CATALOG === '1') {
+    const user = await getRequestUser();
+    if (!user) return null;
+    const profile = await getCommerceDatabase().prepare('SELECT display_name FROM profiles WHERE id = ? LIMIT 1')
+      .bind(user.id).first<{ display_name: string | null }>();
+    return profile?.display_name ?? '회원';
+  }
   if (!hasSupabaseEnv()) return DEMO_ACCOUNT_DATA.profile.displayName;
   const user = await getRequestUser();
   if (!user) return null;
@@ -136,6 +145,43 @@ export async function loadMemberDisplayName(): Promise<string | null> {
  * 서로 다른 조회·정렬 규칙을 갖지 않도록 한 곳에서 snapshot을 만든다.
  */
 export async function loadMemberOrders(limit?: number): Promise<MemberOrdersResult | null> {
+  if (process.env.DEALKEY_PUBLIC_CATALOG === '1') {
+    const user = await getRequestUser();
+    if (!user) return EMPTY_ORDERS;
+    const db = getCommerceDatabase();
+    const { results: rows } = await db.prepare(`SELECT id, order_number, status, paid_amount, paid_at, created_at
+      FROM orders WHERE buyer_user_id = ? ORDER BY created_at DESC`).bind(user.id)
+      .all<{ id: string; order_number: string; status: string; paid_amount: number | null; paid_at: string | null; created_at: string }>();
+    const customerOrders = rows.filter((order) => {
+      if (order.status === 'pending' || order.status === 'payment_pending') return false;
+      if (order.status === 'cancelled' && !order.paid_at) return false;
+      return true;
+    });
+    const visibleOrders = limit !== undefined ? customerOrders.slice(0, limit) : customerOrders;
+    const ids = visibleOrders.map((order) => order.id);
+    const items = ids.length
+      ? (await db.prepare(`SELECT order_id, product_name_snapshot, quantity FROM order_items
+          WHERE order_id IN (${ids.map(() => '?').join(', ')}) ORDER BY rowid`)
+          .bind(...ids).all<{ order_id: string; product_name_snapshot: string | null; quantity: number | null }>()).results
+      : [];
+    const itemsByOrder = new Map<string, MemberOrderItemSummary[]>();
+    for (const item of items) {
+      const current = itemsByOrder.get(item.order_id) ?? [];
+      current.push({ productName: item.product_name_snapshot ?? '상품 정보 없음', quantity: item.quantity ?? 0 });
+      itemsByOrder.set(item.order_id, current);
+    }
+    return {
+      totalCount: customerOrders.length,
+      orders: visibleOrders.map((order) => ({
+        id: order.id,
+        orderNumber: order.order_number,
+        status: order.status,
+        paidAmount: order.paid_amount ?? 0,
+        createdAt: order.created_at,
+        items: itemsByOrder.get(order.id) ?? [],
+      })),
+    };
+  }
   if (!hasSupabaseEnv()) return null;
   const user = await getRequestUser();
   if (!user) return EMPTY_ORDERS;
@@ -202,6 +248,7 @@ function summarizeCommissions(
 
 /** 회원 본인에게 보여줄 계정 요약. 추천 유입 회원 이름은 service role로 읽되, 본인 관계로만 제한한다. */
 export async function loadMyPageData(): Promise<MyPageData> {
+  if (process.env.DEALKEY_PUBLIC_CATALOG === '1') return loadCloudflareMyPageData();
   if (!hasSupabaseEnv()) return DEMO_ACCOUNT_DATA;
 
   const sessionClient = await createServerAppClient();
@@ -325,5 +372,98 @@ export async function loadMyPageData(): Promise<MyPageData> {
     referralNotice: hasServiceRoleEnv()
       ? undefined
       : '서버 권한 설정이 없어 추천 유입 회원의 이름과 분석 정보가 제한될 수 있습니다.',
+  };
+}
+
+async function loadCloudflareMyPageData(): Promise<MyPageData> {
+  const user = await getRequestUser();
+  if (!user) {
+    return {
+      source: 'unauthenticated',
+      profile: { displayName: '', email: '' },
+      orders: EMPTY_ORDERS,
+      addressCount: 0,
+      referralCodes: [],
+      referrals: [],
+      commissions: EMPTY_COMMISSIONS,
+    };
+  }
+
+  const db = getCommerceDatabase();
+  const [profile, identity, codeRows, relationshipRows, addressRows, commissionRows, orders] = await Promise.all([
+    db.prepare('SELECT display_name FROM profiles WHERE id = ? LIMIT 1').bind(user.id).first<{ display_name: string | null }>(),
+    db.prepare('SELECT email FROM auth_users WHERE id = ? LIMIT 1').bind(user.id).first<{ email: string | null }>(),
+    db.prepare(`SELECT id, code, label, status FROM referral_codes WHERE owner_user_id = ?
+      ORDER BY created_at DESC`).bind(user.id)
+      .all<{ id: string; code: string; label: string | null; status: string }>(),
+    db.prepare(`SELECT rr.id, rr.referred_user_id, rr.referral_code_id, rr.source, rr.created_at,
+        p.display_name, rc.code, rc.label
+      FROM referral_relationships rr
+      LEFT JOIN profiles p ON p.id = rr.referred_user_id
+      LEFT JOIN referral_codes rc ON rc.id = rr.referral_code_id
+      WHERE rr.referrer_user_id = ? ORDER BY rr.created_at DESC`).bind(user.id)
+      .all<{ id: string; referred_user_id: string; referral_code_id: string; source: string; created_at: string;
+        display_name: string | null; code: string | null; label: string | null }>(),
+    db.prepare(`SELECT label, is_default FROM addresses WHERE user_id = ?
+      ORDER BY is_default DESC, updated_at DESC`).bind(user.id)
+      .all<{ label: string | null; is_default: number | boolean | null }>(),
+    db.prepare('SELECT commission_amount, status FROM commissions WHERE beneficiary_user_id = ?')
+      .bind(user.id).all<{ commission_amount: number | null; status: string }>(),
+    loadMemberOrders(5),
+  ]);
+
+  const relationships = relationshipRows.results;
+  const referredIds = [...new Set(relationships.map((row) => row.referred_user_id))];
+  const attributionRows = referredIds.length
+    ? (await db.prepare(`SELECT user_id, utm_source, utm_medium, utm_campaign FROM analytics_events
+        WHERE referrer_user_id = ? AND event_name IN ('signup', 'landing')
+          AND user_id IN (${referredIds.map(() => '?').join(', ')})
+        ORDER BY occurred_at DESC`).bind(user.id, ...referredIds)
+        .all<{ user_id: string | null; utm_source: string | null; utm_medium: string | null; utm_campaign: string | null }>()).results
+    : [];
+  const codes = codeRows.results;
+  const codeById = new Map(codes.map((code) => [code.id, code]));
+  const codeMemberCounts = new Map<string, number>();
+  relationships.forEach((row) => codeMemberCounts.set(row.referral_code_id,
+    (codeMemberCounts.get(row.referral_code_id) ?? 0) + 1));
+  const attributionByUser = new Map<string, { utmSource?: string; utmMedium?: string; utmCampaign?: string }>();
+  attributionRows.forEach((row) => {
+    if (!row.user_id || attributionByUser.has(row.user_id)) return;
+    attributionByUser.set(row.user_id, {
+      utmSource: row.utm_source ?? undefined,
+      utmMedium: row.utm_medium ?? undefined,
+      utmCampaign: row.utm_campaign ?? undefined,
+    });
+  });
+  const commissions = { ...EMPTY_COMMISSIONS };
+  commissionRows.results.forEach((row) => {
+    const amount = row.commission_amount ?? 0;
+    if (row.status === 'pending') commissions.pending += amount;
+    if (row.status === 'approved') commissions.approved += amount;
+    if (row.status === 'payable') commissions.payable += amount;
+    if (row.status === 'paid') commissions.paid += amount;
+  });
+
+  return {
+    source: 'cloudflare',
+    profile: { displayName: profile?.display_name ?? '회원', email: identity?.email ?? '' },
+    orders: orders ?? EMPTY_ORDERS,
+    addressCount: addressRows.results.length,
+    defaultAddressLabel: addressRows.results.find((row) => row.is_default === 1 || row.is_default === true)?.label ?? undefined,
+    referralCodes: codes.map((code) => ({
+      id: code.id, code: code.code, label: code.label ?? undefined, status: code.status,
+      memberCount: codeMemberCounts.get(code.id) ?? 0,
+    })),
+    referrals: relationships.map((row) => {
+      const code = codeById.get(row.referral_code_id);
+      return {
+        id: row.id, displayName: row.display_name ?? '회원', referralCode: code?.code ?? '확인 불가',
+        referralLabel: code?.label ?? undefined,
+        source: row.source === 'manual' || row.source === 'admin' ? row.source : 'link',
+        ...attributionByUser.get(row.referred_user_id),
+        joinedAt: row.created_at,
+      };
+    }),
+    commissions,
   };
 }

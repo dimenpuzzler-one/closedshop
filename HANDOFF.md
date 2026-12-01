@@ -2,6 +2,13 @@
 
 ## Cloudflare 이전 진행 상황 (2026-11-30)
 
+### 2026-12-01 preview 진행 기록
+
+- 메인 `c39e3b7`에서 Better Auth 로그인 후 마이페이지·주문 내역·주소록·장바구니 견적을 D1로 읽거나 저장하도록 추가했다. 운영 Worker/DNS/Vercel/Supabase는 변경하지 않았다.
+- 새 synthetic 계정으로 referral 검증→가입→세션→마이페이지→주문내역→회원가 견적을 확인했다. 주소록은 두 건 저장→기본 주소 변경→한 건 삭제를 확인했다. 견적은 로그인/활성 추천자격이 있는 경우 가격 한 줄을 반환했다. 두 synthetic 계정은 관련 Commerce/Auth D1 행을 모두 제거했고, 테스트 ID별 잔여 행이 0임을 확인했다.
+- 전체 `pnpm check` 44/44, Cloudflare dry-run, Worker 배포가 성공했다. Worker version `33357f7d-3165-4e14-b91a-66e513db75f8`. 비회원 주소록은 `/login`으로 이동하고 비회원 견적은 가격 없이 빈 결과를 반환한다. `/api/orders`는 결제 설정이 없어 503으로 fail-closed 한다.
+- 주문 생성·결제·관리자 동작, 실제 기존 계정의 비밀번호 기반 JIT 로그인, 운영 도메인/서비스 cutover는 아직 완료되지 않았다. Vercel·Supabase는 유지한다. 상세: [`docs/migration/dealkey-auth-cutover.md`](docs/migration/dealkey-auth-cutover.md).
+
 - **2026-12-01 원본 최신성 재확인:** 읽기 전용 Supabase 집계에서 29개 public 테이블 1,008행을 확인했다. `dealkey-commerce` D1 스냅샷은 이전 1,006행에서 분석 이벤트 2건이 빠져 있어, 두 행을 ID 충돌 시 건너뛰는 방식으로 보충했다. 변경된 행은 제한 ACL의 `C:\dev\_private\closedshop-migration\delta-analytics-events-20261201.sql`에 보관했다. D1에서 29개 테이블별 건수가 원본과 일치하고, 추가한 두 이벤트의 모든 필드 비교 불일치가 없으며, 7개 `updated_at` 테이블의 최신 시각도 일치한다. 이는 스냅샷 데이터 최신성 확인이며 앱 연결/제약조건/RLS/결제 동작 검증이나 운영 cutover는 아니다. D1은 Worker에 여전히 바인딩되지 않았다.
 
 - 2026-12-01 공개 카탈로그 재동기화 안전성을 보완했다. 기존 D1 projection을 먼저 지우던 동작을 제거하고 ID 기준 upsert 후 모든 원본 데이터를 쓴 다음 비공개/삭제된 항목을 정리하도록 바꿨다. 재시도 시 중복이 생기지 않으며, 실행 중간에 중단돼도 시작 단계에서 프리뷰 카탈로그가 비워지지 않는다. 이 변경은 동기화 스크립트만 수정하며 운영 DB/배포는 실행하지 않았다.
