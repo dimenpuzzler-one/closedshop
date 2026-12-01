@@ -2,6 +2,15 @@
 
 Updated: 2026-12-01
 
+## Cloudflare preview implementation — 2026-12-01
+
+- Pinned Better Auth `1.7.29` and generated the D1/Kysely schema with its CLI; applied the reviewed schema only to isolated APAC preview D1 `dealkey-auth-preview` (`99a343f4-a237-4dec-9c61-4b05cb54f068`). It is a separate database and is not bound to production Vercel or the full commerce D1.
+- The active Supabase Auth source and the full commerce D1 snapshot both contain six confirmed accounts. Compared a SHA-256 fingerprint over sorted `(UUID, normalized email)` pairs; the fingerprints matched. Copied only those six UUID/email/confirmation metadata records to `legacy_auth_users`. All six have `migrated_at=NULL`; Better Auth users, password hashes, and sessions remain at zero. No password or Supabase token was exported.
+- The Cloudflare login candidate is implemented to verify an unmigrated user's password once against Supabase Auth using the publishable key, then require exact UUID + normalized email + confirmed-account match in `legacy_auth_users`. On success, Better Auth will create the local password hash, preserve that UUID, issue a D1 session, and return no Supabase token; later sign-ins use only the local credential. Login attempts are rate-limited to 12 per 60 seconds per Cloudflare IP; unsupported Better Auth routes fail closed.
+- `AUTH_SECRET` and `SUPABASE_AUTH_PUBLISHABLE_KEY` are configured as encrypted preview Worker secrets; values are not stored in Git. Cloudflare build aliases remove the Supabase SDK from the Worker bundle; the one-time migration verifier calls the Supabase Auth HTTPS endpoint directly.
+- `pnpm --filter web build`, typecheck, vinext build, and Cloudflare deploy dry-run passed. Dry-run binds only `dealkey-public-catalog`, `dealkey-auth-preview`, Assets, and the two rate-limit bindings. A valid account password has not been entered, so successful JIT login, cookie, logout, and password-hash persistence are not yet live-flow verified.
+- This is an auth foundation on a public workers.dev preview, not an app cutover. The preview's auth identity/session reader works independently, but account/profile/referral/order/cart/checkout/payment/admin data routes are not yet all backed by Cloudflare. Production Vercel/Supabase, DNS, and the full commerce D1 binding are unchanged. Keep both production services until complete customer and admin parity is verified.
+
 ## Current evidence
 
 - The production Supabase project `uoqudjsmeqgdkijcltpp` is currently `ACTIVE_HEALTHY` in `ap-northeast-2`.

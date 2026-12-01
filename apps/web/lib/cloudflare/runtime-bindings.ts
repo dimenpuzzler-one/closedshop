@@ -7,3 +7,14 @@ export function getCatalogDatabase(): D1Database {
 export function getAnalyticsRateLimiter(): { limit(input: { key: string }): Promise<{ success: boolean }> } {
   throw new Error('Cloudflare analytics rate limiting is available only in the Worker runtime.');
 }
+
+export function getAuthRuntimeBindings(): {
+  database: D1Database;
+  baseURL: string;
+  supabaseAuthURL: string;
+  authSecret: string;
+  supabasePublishableKey: string;
+  loginRateLimiter: { limit(input: { key: string }): Promise<{ success: boolean }> };
+} {
+  throw new Error('Cloudflare authentication bindings are available only in the Worker runtime.');
+}

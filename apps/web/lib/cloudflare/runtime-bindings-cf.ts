@@ -8,3 +8,14 @@ export function getCatalogDatabase(): D1Database {
 export function getAnalyticsRateLimiter() {
   return env.ANALYTICS_RATE_LIMITER;
 }
+
+export function getAuthRuntimeBindings() {
+  return {
+    database: env.AUTH_DB,
+    baseURL: env.AUTH_BASE_URL,
+    supabaseAuthURL: env.SUPABASE_AUTH_URL,
+    authSecret: env.AUTH_SECRET,
+    supabasePublishableKey: env.SUPABASE_AUTH_PUBLISHABLE_KEY,
+    loginRateLimiter: env.AUTH_LOGIN_RATE_LIMITER,
+  };
+}

@@ -70,6 +70,9 @@ function sessionExpiry(request: NextRequest): number | undefined {
 }
 
 export async function middleware(request: NextRequest) {
+  // The Cloudflare candidate uses its D1-backed Better Auth session handler;
+  // Supabase token refresh is a Vercel-only compatibility path.
+  if (process.env.DEALKEY_PUBLIC_CATALOG === '1') return NextResponse.next();
   if (!hasSupabaseEnv()) return NextResponse.next();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;

@@ -12,9 +12,16 @@ export default defineConfig({ worker: defineWorker({
     NEXT_PUBLIC_PRODUCT_IMAGE_BASE_URL: bindings.text('https://dealkey-media.moneypuzzler.workers.dev'),
     DEALKEY_PUBLIC_CATALOG: bindings.text('1'),
     CATALOG_DB: bindings.d1({ name: 'dealkey-public-catalog' }),
+    AUTH_DB: bindings.d1({ name: 'dealkey-auth-preview' }),
+    AUTH_BASE_URL: bindings.text('https://dealkey-compatibility-preview.moneypuzzler.workers.dev'),
+    SUPABASE_AUTH_URL: bindings.text('https://uoqudjsmeqgdkijcltpp.supabase.co'),
     ANALYTICS_RATE_LIMITER: bindings.rateLimit({
       namespace: '641044',
       simple: { limit: 120, period: 60 },
+    }),
+    AUTH_LOGIN_RATE_LIMITER: bindings.rateLimit({
+      namespace: '641045',
+      simple: { limit: 12, period: 60 },
     }),
   },
 }) });

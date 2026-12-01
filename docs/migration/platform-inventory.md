@@ -2,6 +2,10 @@
 
 Updated: 2026-12-01. This inventory includes a restricted local-only source export. No customer records or image bytes are checked into Git.
 
+## 2026-12-01 Cloudflare auth preview update
+
+DealKey now has a separate Better Auth 1.7.29 schema in APAC D1 `dealkey-auth-preview`. Six minimal confirmed-account identity rows were copied after SHA-256 equality of the active Supabase Auth and commerce-snapshot `(UUID, normalized email)` sets. The preview login path supports one-time legacy password verification followed by local D1 credentials/sessions, with no password/token export. Secret values are held only as Worker secrets. The feature and its new session reader are candidate-only; no valid user credential has been exercised and customer commerce/admin paths still depend on Vercel/Supabase. See [auth cutover notes](dealkey-auth-cutover.md).
+
 ## Hosting and app boundaries
 
 | Component | Current | Cloudflare candidate | State |

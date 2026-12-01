@@ -10,6 +10,9 @@ export default defineConfig({
   resolve: {
     alias: {
       '@/lib/cloudflare/runtime-bindings': path.resolve(appDirectory, 'lib/cloudflare/runtime-bindings-cf.ts'),
+      '@/lib/supabase-server': path.resolve(appDirectory, 'lib/cloudflare/supabase-server-cf.ts'),
+      '@closed-commerce/db': path.resolve(appDirectory, 'lib/cloudflare/db-runtime.ts'),
+      '@supabase/ssr': path.resolve(appDirectory, 'lib/cloudflare/supabase-ssr-stub.ts'),
     },
   },
   build: { sourcemap: false },

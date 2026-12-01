@@ -23,6 +23,7 @@
     "@closed-commerce/ui": "workspace:*",
     "@closed-commerce/validation": "workspace:*",
     "@supabase/ssr": "0.7.0",
+    "better-auth": "1.7.29",
     "next": "15.5.26",
     "react": "19.3.1",
     "react-dom": "19.3.1"
