@@ -18,3 +18,13 @@ export function getAuthRuntimeBindings(): {
 } {
   throw new Error('Cloudflare authentication bindings are available only in the Worker runtime.');
 }
+
+export function getSignupRuntimeBindings(): {
+  authDatabase: D1Database;
+  commerceDatabase: D1Database;
+  baseURL: string;
+  authSecret: string;
+  signupRateLimiter: { limit(input: { key: string }): Promise<{ success: boolean }> };
+} {
+  throw new Error('Cloudflare signup bindings are available only in the Worker runtime.');
+}

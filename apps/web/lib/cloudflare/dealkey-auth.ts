@@ -6,6 +6,7 @@ export function createDealKeyAuth(input: {
   baseURL: string;
   secret: string;
   legacyUserId?: string;
+  markEmailVerified?: boolean;
 }) {
   const legacyUserId = input.legacyUserId;
 
@@ -28,12 +29,16 @@ export function createDealKeyAuth(input: {
           : crypto.randomUUID(),
       },
     },
-    ...(legacyUserId ? {
+    ...(legacyUserId || input.markEmailVerified ? {
       databaseHooks: {
         user: {
           create: {
             before: (user) => Promise.resolve({
-              data: { ...user, id: legacyUserId, emailVerified: true },
+              data: {
+                ...user,
+                ...(legacyUserId ? { id: legacyUserId } : {}),
+                emailVerified: true,
+              },
             }),
           },
         },

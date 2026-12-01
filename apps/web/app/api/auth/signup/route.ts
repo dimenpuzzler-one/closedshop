@@ -4,8 +4,159 @@ import { createServiceRoleSupabaseClient, hasServiceRoleEnv, resolveRuntimeMode 
 import { logServerError, logServerEvent, newRequestId } from '@closed-commerce/observability';
 import { referralCodeSchema, signupSchema } from '@closed-commerce/validation';
 import { createServerAppClient } from '@/lib/supabase-server';
+import { createDealKeyAuth, toSafeAuthResponse } from '@/lib/cloudflare/dealkey-auth';
+import { getSignupRuntimeBindings } from '@/lib/cloudflare/runtime-bindings';
+
+type ReferralRow = {
+  id: string;
+  owner_user_id: string;
+  campaign_id: string | null;
+  starts_at: string | null;
+  expires_at: string | null;
+};
+
+function optionalCampaignField(value: unknown): string | null {
+  return typeof value === 'string' ? value.trim().slice(0, 200) || null : null;
+}
+
+function referralIsCurrent(referral: ReferralRow, now: number): boolean {
+  const startsAt = referral.starts_at ? Date.parse(referral.starts_at) : null;
+  const expiresAt = referral.expires_at ? Date.parse(referral.expires_at) : null;
+  return (startsAt === null || (Number.isFinite(startsAt) && startsAt <= now))
+    && (expiresAt === null || (Number.isFinite(expiresAt) && expiresAt >= now));
+}
+
+async function signupOnCloudflare(request: Request) {
+  const contentLength = Number(request.headers.get('content-length') ?? 0);
+  if (contentLength > 8_192) return NextResponse.json({ error: '가입 정보를 확인해 주세요.' }, { status: 413 });
+
+  let body: Record<string, unknown>;
+  try {
+    const raw = await request.text();
+    if (raw.length > 8_192) return NextResponse.json({ error: '가입 정보를 확인해 주세요.' }, { status: 413 });
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('invalid body');
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: '가입 정보를 확인해 주세요.' }, { status: 400 });
+  }
+
+  const parsedSignup = signupSchema.safeParse({
+    email: body.email ?? '',
+    password: body.password ?? '',
+    confirmPassword: body.confirmPassword ?? '',
+    displayName: body.displayName ?? '',
+  });
+  const parsedCode = referralCodeSchema.safeParse({ code: body.referralCode ?? '' });
+  if (!parsedSignup.success || !parsedCode.success) {
+    const error = !parsedSignup.success
+      ? parsedSignup.error.issues[0]?.message ?? '이름, 이메일, 비밀번호를 확인해 주세요.'
+      : '유효한 Referral Code를 입력해 주세요.';
+    return NextResponse.json({ error }, { status: 400 });
+  }
+  if (parsedSignup.data.password.length > 128) {
+    return NextResponse.json({ error: '비밀번호는 128자 이하여야 합니다.' }, { status: 400 });
+  }
+
+  const bindings = getSignupRuntimeBindings();
+  if (!bindings.authSecret) return NextResponse.json({ error: '가입 시스템 설정이 완료되지 않았습니다.' }, { status: 503 });
+  const ipAddress = request.headers.get('cf-connecting-ip');
+  if (!ipAddress) return NextResponse.json({ error: '가입 요청을 확인할 수 없습니다.' }, { status: 503 });
+  const rate = await bindings.signupRateLimiter.limit({ key: ipAddress });
+  if (!rate.success) return NextResponse.json({ error: '가입 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.' }, { status: 429 });
+
+  const { email, password, displayName } = parsedSignup.data;
+  const normalizedEmail = email.toLowerCase();
+  const normalizedCode = parsedCode.data.code.toUpperCase();
+  try {
+    // Keep existing Supabase identities from being recreated as new accounts.
+    const [legacyIdentity, localIdentity] = await Promise.all([
+      bindings.commerceDatabase.prepare('SELECT id FROM auth_users WHERE lower(email) = ? LIMIT 1')
+        .bind(normalizedEmail).first<{ id: string }>(),
+      bindings.authDatabase.prepare('SELECT id FROM "user" WHERE lower(email) = ? LIMIT 1')
+        .bind(normalizedEmail).first<{ id: string }>(),
+    ]);
+    if (legacyIdentity || localIdentity) {
+      return NextResponse.json({ error: '이미 사용 중인 이메일이거나 가입 정보를 확인할 수 없습니다.' }, { status: 409 });
+    }
+
+    const referral = await bindings.commerceDatabase.prepare(`
+      SELECT r.id, r.owner_user_id, r.campaign_id, r.starts_at, r.expires_at
+      FROM referral_codes r
+      JOIN profiles p ON p.id = r.owner_user_id
+      WHERE r.code = ? AND r.status = 'active'
+      LIMIT 1
+    `).bind(normalizedCode).first<ReferralRow>();
+    if (!referral || !referral.owner_user_id || !referralIsCurrent(referral, Date.now())) {
+      return NextResponse.json({ error: '현재 사용할 수 없는 Referral Code입니다.' }, { status: 400 });
+    }
+
+    const auth = createDealKeyAuth({
+      database: bindings.authDatabase,
+      baseURL: bindings.baseURL,
+      secret: bindings.authSecret,
+      markEmailVerified: true,
+    });
+    const created = await auth.api.signUpEmail({
+      body: { email: normalizedEmail, password, name: displayName },
+      headers: request.headers,
+      asResponse: true,
+    });
+    if (!created.ok) return NextResponse.json({ error: '회원가입을 완료하지 못했습니다. 입력 정보를 확인해 주세요.' }, { status: 409 });
+
+    const payload: unknown = await created.clone().json().catch(() => null);
+    const candidateUser = typeof payload === 'object' && payload !== null && 'user' in payload ? payload.user : null;
+    const userId = typeof candidateUser === 'object' && candidateUser !== null
+      && 'id' in candidateUser && typeof candidateUser.id === 'string'
+      ? candidateUser.id
+      : null;
+    if (!userId) return NextResponse.json({ error: '가입 계정을 확인하지 못했습니다.' }, { status: 503 });
+
+    const now = new Date().toISOString();
+    try {
+      const writes = await bindings.commerceDatabase.batch([
+        bindings.commerceDatabase.prepare(`
+          INSERT INTO auth_users (id, email, email_confirmed_at, created_at, updated_at, last_sign_in_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).bind(userId, normalizedEmail, now, now, now, now),
+        bindings.commerceDatabase.prepare(`
+          INSERT INTO profiles (id, display_name, role, created_at, updated_at)
+          VALUES (?, ?, 'customer', ?, ?)
+        `).bind(userId, displayName, now, now),
+        bindings.commerceDatabase.prepare(`
+          INSERT INTO referral_relationships
+            (id, referred_user_id, referrer_user_id, referral_code_id, source, campaign_id, created_at)
+          VALUES (?, ?, ?, ?, 'link', ?, ?)
+        `).bind(crypto.randomUUID(), userId, referral.owner_user_id, referral.id, referral.campaign_id, now),
+      ]);
+      if (writes.some((result) => !result.success)) throw new Error('signup relation batch failed');
+    } catch {
+      // Better Auth commits before the commerce batch. Roll back the auth user
+      // (and its cascaded account/session) if profile or referral creation fails.
+      await bindings.authDatabase.prepare('DELETE FROM "user" WHERE id = ?').bind(userId).run().catch(() => null);
+      return NextResponse.json({ error: '회원 프로필 또는 Referral 귀속을 저장하지 못했습니다. 다시 시도해 주세요.' }, { status: 503 });
+    }
+
+    const analyticsEvent = bindings.commerceDatabase.prepare(`
+      INSERT INTO analytics_events
+        (id, user_id, event_name, referral_code, referrer_user_id, campaign_id,
+         utm_source, utm_medium, utm_campaign, properties, occurred_at)
+      VALUES (?, ?, 'signup', ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      crypto.randomUUID(), userId, normalizedCode, referral.owner_user_id, referral.campaign_id,
+      optionalCampaignField(body.utmSource), optionalCampaignField(body.utmMedium),
+      optionalCampaignField(body.utmCampaign), JSON.stringify({ source: 'web' }), now,
+    );
+    await bindings.commerceDatabase.batch([analyticsEvent]).catch(() => []);
+    return toSafeAuthResponse(created, '회원가입과 로그인이 완료되었습니다.', '회원가입을 완료하지 못했습니다.');
+  } catch {
+    return NextResponse.json({ error: '가입 시스템을 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.' }, { status: 503 });
+  }
+}
 
 export async function POST(request: Request) {
+  if (process.env.DEALKEY_PUBLIC_CATALOG === '1') return signupOnCloudflare(request);
+
   const requestId = newRequestId();
   try {
     const body = (await request.json()) as { email?: string; password?: string; confirmPassword?: string; displayName?: string; referralCode?: string; utmSource?: string; utmMedium?: string; utmCampaign?: string };
