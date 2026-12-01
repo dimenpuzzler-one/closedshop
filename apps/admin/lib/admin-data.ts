@@ -630,6 +630,21 @@ export async function loadAdminPromotions(): Promise<{ source: AdminDataSource; 
 
 export async function loadAdminLeads(): Promise<{ source: AdminDataSource; leads: B2BLead[] }> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const { results } = await gate.database.prepare('SELECT id, company_name, contact_name, phone, email, requested_product, quantity, desired_delivery_date, budget, memo, status, created_at FROM b2b_leads ORDER BY created_at DESC').all<{
+        id: string; company_name: string; contact_name: string; phone: string; email: string; requested_product: string; quantity: number;
+        desired_delivery_date: string | null; budget: number | null; memo: string | null; status: B2BLead['status']; created_at: string;
+      }>();
+      return { source: 'cloudflare', leads: results.map((lead) => ({
+        id: lead.id, companyName: lead.company_name, contactName: lead.contact_name, phone: lead.phone, email: lead.email,
+        requestedProduct: lead.requested_product, quantity: lead.quantity, desiredDeliveryDate: lead.desired_delivery_date ?? undefined,
+        budget: lead.budget ?? undefined, memo: lead.memo ?? undefined, status: lead.status, createdAt: lead.created_at,
+      })) };
+    } catch {
+      return { source: 'unavailable', leads: [] };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, leads: gate.source === 'demo' ? [{ id: 'demo-lead-1', companyName: '그린파트너스', contactName: '박지훈', phone: '010-0000-0000', email: 'demo@example.com', requestedProduct: '육포 420g', quantity: 200, desiredDeliveryDate: '2026-09-10', status: 'new', createdAt: '2026-08-19' }] : [] };
   const client = gate.client;
   const { data, error } = await client.from('b2b_leads').select('id, company_name, contact_name, phone, email, requested_product, quantity, desired_delivery_date, budget, memo, status, created_at').order('created_at', { ascending: false });
