@@ -1,6 +1,7 @@
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   first<Row>(): Promise<Row | null>;
+  all<Row>(): Promise<{ results: Row[] }>;
   run(): Promise<{ success: boolean; meta?: { changes?: number } }>;
 }
 

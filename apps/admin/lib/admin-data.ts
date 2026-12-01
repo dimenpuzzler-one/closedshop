@@ -3,12 +3,14 @@ import { DEMO_PRODUCTS, DEMO_PROMOTIONS, DEMO_REFERRAL_CODES } from '@closed-com
 import { getProductImageUrl, type AppSupabaseClient } from '@closed-commerce/db';
 import type { B2BLead, Product, ProductImage, PromotionCode, ReferralCode } from '@closed-commerce/types';
 import { requireAdminClient } from '@/lib/admin-auth';
+import type { D1Database } from '@/lib/cloudflare/d1-types';
 
-export type AdminDataSource = 'supabase' | 'demo' | 'unavailable';
+export type AdminDataSource = 'supabase' | 'cloudflare' | 'demo' | 'unavailable';
 export const DEFAULT_SHIPPING_CUTOFF_TIME = '14:00';
 
 type AdminGate =
   | { source: 'supabase'; client: AppSupabaseClient }
+  | { source: 'cloudflare'; database: D1Database }
   | { source: 'demo' | 'unavailable'; client?: undefined };
 
 /**
@@ -19,7 +21,8 @@ type AdminGate =
  */
 const adminGate = cache(async (): Promise<AdminGate> => {
   const result = await requireAdminClient();
-  if (result.ok) return { source: 'supabase', client: result.client };
+  if (result.ok && result.source === 'supabase') return { source: 'supabase', client: result.client };
+  if (result.ok && result.source === 'cloudflare') return { source: 'cloudflare', database: result.database };
   return { source: result.mode === 'demo' ? 'demo' : 'unavailable' };
 });
 
@@ -348,6 +351,60 @@ const demoOrders: AdminOrderRow[] = [
 
 export async function loadAdminOrders(): Promise<{ source: AdminDataSource; orders: AdminOrderRow[] }> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const [{ results: orders }, { results: items }] = await Promise.all([
+        gate.database.prepare(`
+          SELECT o.id, o.order_number, o.buyer_user_id, p.display_name,
+                 o.referral_code, o.status, o.paid_amount, o.created_at, o.address_snapshot,
+                 (SELECT pay.status FROM payments pay WHERE pay.order_id = o.id ORDER BY pay.created_at DESC LIMIT 1) AS payment_status
+          FROM orders o
+          LEFT JOIN profiles p ON p.id = o.buyer_user_id
+          ORDER BY o.created_at DESC
+        `).all<{
+          id: string; order_number: string; buyer_user_id: string; display_name: string | null;
+          referral_code: string | null; status: string; paid_amount: number; created_at: string;
+          address_snapshot: unknown; payment_status: string | null;
+        }>(),
+        gate.database.prepare(`
+          SELECT oi.order_id, oi.product_name_snapshot, oi.option_name_snapshot, oi.quantity
+          FROM order_items oi
+          INNER JOIN orders o ON o.id = oi.order_id
+        `).all<{ order_id: string; product_name_snapshot: string; option_name_snapshot: string | null; quantity: number }>(),
+      ]);
+      const itemsByOrder = new Map<string, AdminOrderRow['items']>();
+      for (const item of items) {
+        const list = itemsByOrder.get(item.order_id) ?? [];
+        list.push({
+          product: item.product_name_snapshot,
+          weight: extractOrderItemWeight(item.option_name_snapshot, item.product_name_snapshot),
+          quantity: item.quantity,
+        });
+        itemsByOrder.set(item.order_id, list);
+      }
+      return {
+        source: 'cloudflare',
+        orders: orders.map((order) => {
+          const orderItems = itemsByOrder.get(order.id) ?? [];
+          return {
+            id: order.id,
+            number: order.order_number,
+            buyer: order.display_name ?? `${order.buyer_user_id.slice(0, 6)}*`,
+            item: orderItems.map((item) => `${item.product} × ${item.quantity}`).join(', '),
+            items: orderItems,
+            amount: order.paid_amount,
+            status: order.status,
+            payment: order.payment_status ?? 'pending',
+            ref: order.referral_code ?? '—',
+            createdAt: order.created_at,
+            address: toOrderAddress(order.address_snapshot),
+          };
+        }),
+      };
+    } catch {
+      return { source: 'unavailable', orders: [] };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, orders: gate.source === 'demo' ? demoOrders : [] };
   const client = gate.client;
   // address_snapshot을 빼먹어서 주문 관리 화면에 배송지가 아예 뜨지 않았다.
@@ -429,6 +486,20 @@ export async function loadAdminLeads(): Promise<{ source: AdminDataSource; leads
 
 export async function loadAdminSummary() {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const [members, sales, commissions, leads] = await Promise.all([
+        gate.database.prepare('SELECT COUNT(*) AS count FROM profiles').first<{ count: number }>(),
+        gate.database.prepare("SELECT COALESCE(SUM(paid_amount), 0) AS total FROM orders WHERE status = 'paid'").first<{ total: number }>(),
+        gate.database.prepare("SELECT COALESCE(SUM(commission_amount), 0) AS total FROM commissions WHERE status IN ('approved', 'payable')").first<{ total: number }>(),
+        gate.database.prepare("SELECT COUNT(*) AS count FROM b2b_leads WHERE status <> 'closed'").first<{ count: number }>(),
+      ]);
+      if (!members || !sales || !commissions || !leads) throw new Error('Cloudflare summary query returned no result.');
+      return { source: 'cloudflare' as const, members: members.count, sales: sales.total, payableCommission: commissions.total, leads: leads.count };
+    } catch {
+      return { source: 'unavailable' as const, members: 0, sales: 0, payableCommission: 0, leads: 0 };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, members: 128, sales: 2486000, payableCommission: 184200, leads: 7 };
   const client = gate.client;
   const [{ count: members }, { data: paidOrders }, { data: commissions }, { count: leads }] = await Promise.all([
@@ -472,6 +543,46 @@ const demoMembers: AdminMemberRow[] = [
 
 export async function loadAdminMembers(): Promise<{ source: AdminDataSource; members: AdminMemberRow[] }> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const [{ results: profiles }, { results: relationships }, { results: orders }, { results: commissions }] = await Promise.all([
+        gate.database.prepare('SELECT id, display_name, role, created_at FROM profiles ORDER BY created_at DESC').all<{ id: string; display_name: string | null; role: string; created_at: string }>(),
+        gate.database.prepare('SELECT referrer_user_id FROM referral_relationships').all<{ referrer_user_id: string }>(),
+        gate.database.prepare('SELECT buyer_user_id, paid_amount, status FROM orders').all<{ buyer_user_id: string; paid_amount: number; status: string }>(),
+        gate.database.prepare('SELECT beneficiary_user_id, commission_amount, status FROM commissions').all<{ beneficiary_user_id: string; commission_amount: number; status: string }>(),
+      ]);
+      const referralCounts = new Map<string, number>();
+      relationships.forEach((row) => referralCounts.set(row.referrer_user_id, (referralCounts.get(row.referrer_user_id) ?? 0) + 1));
+      const orderStats = new Map<string, { orders: number; sales: number }>();
+      orders.forEach((order) => {
+        if (['cancelled', 'refunded'].includes(order.status)) return;
+        const current = orderStats.get(order.buyer_user_id) ?? { orders: 0, sales: 0 };
+        current.orders += 1;
+        current.sales += order.paid_amount;
+        orderStats.set(order.buyer_user_id, current);
+      });
+      const commissionTotals = new Map<string, number>();
+      commissions.forEach((commission) => {
+        if (commission.status === 'reversed' || commission.status === 'cancelled') return;
+        commissionTotals.set(commission.beneficiary_user_id, (commissionTotals.get(commission.beneficiary_user_id) ?? 0) + commission.commission_amount);
+      });
+      return {
+        source: 'cloudflare',
+        members: profiles.map((profile) => ({
+          id: profile.id,
+          name: profile.display_name ?? profile.id,
+          role: profile.role,
+          createdAt: profile.created_at,
+          referrals: referralCounts.get(profile.id) ?? 0,
+          orders: orderStats.get(profile.id)?.orders ?? 0,
+          sales: orderStats.get(profile.id)?.sales ?? 0,
+          commission: commissionTotals.get(profile.id) ?? 0,
+        })),
+      };
+    } catch {
+      return { source: 'unavailable', members: [] };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, members: gate.source === 'demo' ? demoMembers : [] };
   const client = gate.client;
   const [{ data: profiles, error }, { data: relationships }, { data: orders }, { data: commissions }] = await Promise.all([
@@ -587,6 +698,49 @@ const UNSHIPPED_STATUSES = ['paid', 'preparing'];
  */
 export async function loadDashboardMetrics(): Promise<DashboardMetrics> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const nowSeoul = new Date(Date.now() + 9 * 60 * 60 * 1000);
+      const startSeoul = new Date(Date.UTC(nowSeoul.getUTCFullYear(), nowSeoul.getUTCMonth(), nowSeoul.getUTCDate()));
+      const todayStartUtc = new Date(startSeoul.getTime() - 9 * 60 * 60 * 1000).toISOString();
+      const revenuePlaceholders = REVENUE_STATUSES.map(() => '?').join(', ');
+      const [today, unshipped, commissions, topProducts, topReferrals] = await Promise.all([
+        gate.database.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(paid_amount), 0) AS sales FROM orders WHERE status IN (${revenuePlaceholders}) AND created_at >= ?`)
+          .bind(...REVENUE_STATUSES, todayStartUtc).first<{ count: number; sales: number }>(),
+        gate.database.prepare("SELECT COUNT(*) AS count FROM orders WHERE status IN ('paid', 'preparing')")
+          .first<{ count: number }>(),
+        gate.database.prepare("SELECT status, COALESCE(SUM(commission_amount), 0) AS total FROM commissions WHERE status IN ('pending', 'approved', 'payable') GROUP BY status")
+          .all<{ status: string; total: number }>(),
+        gate.database.prepare(`
+          SELECT oi.product_name_snapshot AS name, SUM(oi.quantity) AS quantity, SUM(oi.subtotal) AS sales
+          FROM order_items oi INNER JOIN orders o ON o.id = oi.order_id
+          WHERE o.status IN (${revenuePlaceholders})
+          GROUP BY oi.product_name_snapshot ORDER BY quantity DESC LIMIT 6
+        `).bind(...REVENUE_STATUSES).all<{ name: string; quantity: number; sales: number }>(),
+        gate.database.prepare(`
+          SELECT COALESCE(o.referral_code, '(추천 코드 없음)') AS code, rc.label,
+                 COUNT(*) AS orders, SUM(o.paid_amount) AS sales
+          FROM orders o LEFT JOIN referral_codes rc ON rc.code = o.referral_code
+          WHERE o.status IN (${revenuePlaceholders})
+          GROUP BY code, rc.label ORDER BY sales DESC LIMIT 6
+        `).bind(...REVENUE_STATUSES).all<{ code: string; label: string | null; orders: number; sales: number }>(),
+      ]);
+      if (!today || !unshipped) throw new Error('Cloudflare dashboard query returned no result.');
+      const commissionTotals = new Map(commissions.results.map((row) => [row.status, row.total]));
+      return {
+        source: 'cloudflare',
+        todayOrders: today.count,
+        todaySales: today.sales,
+        unshippedOrders: unshipped.count,
+        payableCommission: (commissionTotals.get('approved') ?? 0) + (commissionTotals.get('payable') ?? 0),
+        pendingCommission: commissionTotals.get('pending') ?? 0,
+        topProducts: topProducts.results,
+        topReferrals: topReferrals.results,
+      };
+    } catch {
+      return { source: 'unavailable', ...EMPTY_METRICS };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, ...EMPTY_METRICS };
   const client = gate.client;
 

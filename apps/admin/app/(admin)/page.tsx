@@ -29,7 +29,7 @@ export default async function AdminDashboardPage() {
           <h1>운영 대시보드</h1>
           <p className="muted">오늘 팔린 것, 보내야 할 것, 정산할 것을 한 화면에서 확인합니다.</p>
         </div>
-        <span className={`badge ${metrics.source === 'supabase' ? 'badge-success' : 'badge-warning'}`}>{metrics.source}</span>
+        <span className={`badge ${metrics.source === 'supabase' || metrics.source === 'cloudflare' ? 'badge-success' : 'badge-warning'}`}>{metrics.source}</span>
       </div>
 
       <div className="admin-grid-4">
@@ -135,7 +135,7 @@ export default async function AdminDashboardPage() {
 
       {metrics.source === 'unavailable' ? (
         <div className="admin-section admin-note">
-          Supabase 환경변수(`NEXT_PUBLIC_SUPABASE_URL`, publishable key, 서버 전용 `SUPABASE_SERVICE_ROLE_KEY`)와 migration 적용이 필요합니다.
+          관리자 데이터 연결을 확인하지 못했습니다. 현재 배포의 데이터 바인딩과 migration 상태를 확인해 주세요.
         </div>
       ) : (
         <div className="admin-section admin-note">

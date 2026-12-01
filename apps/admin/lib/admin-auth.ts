@@ -2,7 +2,9 @@ import { canAccessAdmin, getProfileRole } from '@closed-commerce/auth';
 import { createServiceRoleSupabaseClient, resolveRuntimeMode, type AppSupabaseClient } from '@closed-commerce/db';
 import { createServerAppClient } from '@/lib/supabase-server';
 import { getCloudflareAdminIdentity } from '@/lib/cloudflare/admin-session';
+import { getAdminAuthBindings } from '@/lib/cloudflare/runtime-bindings';
 import { headers } from 'next/headers';
+import type { D1Database } from '@/lib/cloudflare/d1-types';
 
 export type AdminContext =
   | { mode: 'demo'; userId: 'demo'; client?: undefined }
@@ -43,11 +45,15 @@ export async function getAdminContext(): Promise<AdminContext> {
  * 이제 권한을 통과해야만 client를 손에 넣을 수 있다.
  */
 export async function requireAdminClient(): Promise<
-  { ok: true; client: AppSupabaseClient; userId: string } | { ok: false; mode: 'demo' | 'unauthorized' | 'unavailable'; message: string }
+  | { ok: true; source: 'supabase'; client: AppSupabaseClient; userId: string }
+  | { ok: true; source: 'cloudflare'; database: D1Database; userId: string }
+  | { ok: false; mode: 'demo' | 'unauthorized' | 'unavailable'; message: string }
 > {
   const context = await getAdminContext();
-  if (context.mode === 'supabase') return { ok: true, client: context.client, userId: context.userId };
+  if (context.mode === 'supabase') return { ok: true, source: 'supabase', client: context.client, userId: context.userId };
+  if (context.mode === 'cloudflare') {
+    return { ok: true, source: 'cloudflare', database: getAdminAuthBindings().commerceDatabase, userId: context.userId };
+  }
   if (context.mode === 'demo') return { ok: false, mode: 'demo', message: '데모 데이터입니다.' };
-  if (context.mode === 'cloudflare') return { ok: false, mode: 'unavailable', message: 'Cloudflare 관리자 데이터 이전이 진행 중입니다.' };
   return { ok: false, mode: context.mode, message: context.message };
 }
