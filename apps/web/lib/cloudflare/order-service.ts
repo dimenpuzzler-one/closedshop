@@ -241,6 +241,10 @@ export async function prepareOrder(input: CreateOrderInput, buyerUserId: string,
     statements.push(db.prepare(`UPDATE inventory SET reserved_quantity = reserved_quantity + ?, updated_at = ? WHERE product_id = ?`)
       .bind(quantity, createdAt, productId));
   }
+  if (promotion) {
+    statements.push(db.prepare(`INSERT INTO promotion_reservations (id, promotion_code_id, user_id, order_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .bind(randomUUID(), promotion.id, buyerUserId, orderId, new Date(Date.now() + 20 * 60 * 1000).toISOString(), createdAt));
+  }
   lines.forEach((line, index) => {
     const subtotal = line.unitPrice * line.quantity;
     const discountShare = discountShares[index] ?? 0;
@@ -251,7 +255,7 @@ export async function prepareOrder(input: CreateOrderInput, buyerUserId: string,
     await db.batch(statements);
   } catch (error) {
     logServerError('order.prepare', requestId, error, { stage: 'd1_batch', orderId });
-    fail(409, '주문 재고를 예약하지 못했습니다. 장바구니의 수량을 확인해 주세요.');
+    fail(409, '주문 재고 또는 쿠폰을 예약하지 못했습니다. 장바구니의 수량과 쿠폰을 확인해 주세요.');
   }
   logServerEvent('order.prepare', requestId, { stage: 'ready', orderId, orderNumber, amount: totals.paidAmount, checkoutMethod: 'cert-form', runtime: 'cloudflare-d1' });
   return { orderId, orderNumber, amount: totals.paidAmount, checkoutUrl: provider.checkoutUrl, checkoutParams, installmentOptions: payDataKrInstallmentOptions(totals.paidAmount) };
@@ -309,20 +313,6 @@ export async function finalizePayDataKrOrder(input: { result: unknown; source: '
       await db.batch(commissionResult.commissions.map((commission) => db.prepare(`INSERT OR IGNORE INTO commissions (id, order_id, buyer_user_id, beneficiary_user_id, depth, commission_base, commission_rate, commission_amount, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(commission.id, commission.orderId, commission.buyerUserId, commission.beneficiaryUserId, commission.depth, commission.commissionBase, commission.commissionRate, commission.commissionAmount, commission.status, paidAt)));
     } catch (error) { logServerError('order.finalize', requestId, error, { stage: 'commission_insert', orderId: order.id }); }
-  }
-  if (order.promotion_code) {
-    try {
-      const promotion = await db.prepare(`SELECT id FROM promotion_codes WHERE code = ? LIMIT 1`).bind(order.promotion_code).first<{ id: string }>();
-      if (promotion) {
-        const redemptionId = randomUUID();
-        await db.batch([
-          db.prepare(`INSERT INTO promotion_redemptions (id, promotion_code_id, user_id, order_id, discount_amount, redeemed_at) VALUES (?, ?, ?, ?, ?, ?)`)
-            .bind(redemptionId, promotion.id, order.buyer_user_id, order.id, order.discount_amount, paidAt),
-          db.prepare(`UPDATE promotion_codes SET usage_count = usage_count + 1 WHERE id = ? AND EXISTS (SELECT 1 FROM promotion_redemptions WHERE order_id = ? AND promotion_code_id = ?)`)
-            .bind(promotion.id, order.id, promotion.id),
-        ]);
-      }
-    } catch (error) { logServerError('order.finalize', requestId, error, { stage: 'promotion_redeem', orderId: order.id }); }
   }
   await db.prepare(`INSERT INTO analytics_events (id, user_id, event_name, referral_code, referrer_user_id, properties, occurred_at) VALUES (?, ?, 'order_paid', ?, ?, ?, ?)`)
     .bind(randomUUID(), order.buyer_user_id, order.referral_code, referral.ownerUserId, JSON.stringify({ order_id: order.id, amount: order.paid_amount, transaction_id: transactionId }), paidAt)
