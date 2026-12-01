@@ -28,3 +28,12 @@ export function getSignupRuntimeBindings(): {
 } {
   throw new Error('Cloudflare signup bindings are available only in the Worker runtime.');
 }
+
+export function getAddressRuntimeBindings(): {
+  authDatabase: D1Database;
+  commerceDatabase: D1Database;
+  baseURL: string;
+  authSecret: string;
+} {
+  throw new Error('Cloudflare address bindings are available only in the Worker runtime.');
+}

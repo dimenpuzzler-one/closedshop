@@ -29,3 +29,12 @@ export function getSignupRuntimeBindings() {
     signupRateLimiter: env.AUTH_SIGNUP_RATE_LIMITER,
   };
 }
+
+export function getAddressRuntimeBindings() {
+  return {
+    authDatabase: env.AUTH_DB,
+    commerceDatabase: env.COMMERCE_DB,
+    baseURL: env.AUTH_BASE_URL,
+    authSecret: env.AUTH_SECRET,
+  };
+}

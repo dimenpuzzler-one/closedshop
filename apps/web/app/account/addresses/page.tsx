@@ -1,6 +1,5 @@
 import { redirect } from 'next/navigation';
 import { Container } from '@closed-commerce/ui';
-import { hasSupabaseEnv } from '@closed-commerce/db';
 import { SavedAddressManager } from '@/components/saved-address-manager';
 import { loadSavedAddresses } from '@/lib/saved-addresses-server';
 import { getRequestUser } from '@/lib/supabase-server';
@@ -8,7 +7,7 @@ import { getRequestUser } from '@/lib/supabase-server';
 export const dynamic = 'force-dynamic';
 
 export default async function AddressesPage() {
-  if (hasSupabaseEnv() && !(await getRequestUser())) redirect('/login');
+  if (!(await getRequestUser())) redirect('/login');
   const addresses = await loadSavedAddresses();
   return (
     <>

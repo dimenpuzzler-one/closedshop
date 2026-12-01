@@ -5,7 +5,8 @@ import {
   savedAddressSchema,
   type SavedAddressInput,
 } from '@closed-commerce/validation';
-import { createServerAppClient } from '@/lib/supabase-server';
+import { createServerAppClient, getRequestUser } from '@/lib/supabase-server';
+import { getAddressRuntimeBindings } from '@/lib/cloudflare/runtime-bindings';
 
 export type AddressActionResult =
   | { ok: true; addressId?: string }
@@ -16,6 +17,66 @@ async function authenticatedClient() {
   const { data, error } = await client.auth.getUser();
   if (error || !data.user) return null;
   return { client, userId: data.user.id };
+}
+
+async function cloudflareAddressUser() {
+  const user = await getRequestUser();
+  if (!user) return null;
+  const bindings = getAddressRuntimeBindings();
+  if (!bindings.authSecret) return null;
+  return { userId: user.id, database: bindings.commerceDatabase };
+}
+
+async function saveCloudflareAddress(value: SavedAddressInput): Promise<AddressActionResult> {
+  const auth = await cloudflareAddressUser();
+  if (!auth) return { ok: false, error: '로그인 후 배송지를 저장해 주세요.' };
+  const row = {
+    id: crypto.randomUUID(), userId: auth.userId,
+    label: value.label, recipientName: value.recipientName, phone: value.phone,
+    postalCode: value.postalCode, addressLine1: value.addressLine1,
+    addressLine2: value.addressLine2 || null, deliveryMessage: value.deliveryMessage || null,
+    jibunAddress: value.jibunAddress || null, buildingName: value.buildingName || null,
+    sido: value.sido || null, sigungu: value.sigungu || null,
+    eupmyeondong: value.eupmyeondong || null, admCd: value.admCd || null,
+    roadNameCode: value.roadNameCode || null, buildingManagementNo: value.buildingManagementNo || null,
+  };
+  const db = auth.database;
+  const duplicate = await db.prepare(`
+    SELECT id FROM addresses WHERE user_id = ? AND recipient_name = ? AND phone = ?
+      AND postal_code = ? AND address_line1 = ? AND address_line2 IS ? LIMIT 1
+  `).bind(row.userId, row.recipientName, row.phone, row.postalCode, row.addressLine1, row.addressLine2)
+    .first<{ id: string }>();
+  const hasDefault = await db.prepare('SELECT id FROM addresses WHERE user_id = ? AND is_default = 1 LIMIT 1')
+    .bind(row.userId).first<{ id: string }>();
+  const makeDefault = Boolean(value.isDefault || !hasDefault);
+  const now = new Date().toISOString();
+  const statements = [];
+  if (makeDefault) statements.push(db.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').bind(row.userId));
+  if (duplicate) {
+    statements.push(db.prepare(`UPDATE addresses SET label = ?, recipient_name = ?, phone = ?, postal_code = ?,
+      address_line1 = ?, address_line2 = ?, delivery_message = ?, is_default = ?, jibun_address = ?,
+      building_name = ?, sido = ?, sigungu = ?, eupmyeondong = ?, adm_cd = ?, road_name_code = ?,
+      building_management_no = ?, updated_at = ? WHERE id = ? AND user_id = ?`).bind(
+      row.label, row.recipientName, row.phone, row.postalCode, row.addressLine1, row.addressLine2,
+      row.deliveryMessage, makeDefault || hasDefault?.id === duplicate.id ? 1 : 0, row.jibunAddress, row.buildingName, row.sido,
+      row.sigungu, row.eupmyeondong, row.admCd, row.roadNameCode, row.buildingManagementNo,
+      now, duplicate.id, row.userId,
+    ));
+  } else {
+    statements.push(db.prepare(`INSERT INTO addresses (
+      id, user_id, label, recipient_name, phone, postal_code, address_line1, address_line2,
+      delivery_message, is_default, created_at, jibun_address, building_name, sido, sigungu,
+      eupmyeondong, adm_cd, road_name_code, building_management_no, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+      row.id, row.userId, row.label, row.recipientName, row.phone, row.postalCode, row.addressLine1,
+      row.addressLine2, row.deliveryMessage, makeDefault ? 1 : 0, now, row.jibunAddress, row.buildingName,
+      row.sido, row.sigungu, row.eupmyeondong, row.admCd, row.roadNameCode, row.buildingManagementNo, now,
+    ));
+  }
+  const results = await db.batch(statements);
+  if (results.some((result) => !result.success)) return { ok: false, error: '배송지를 저장하지 못했습니다.' };
+  refreshAddressPages();
+  return { ok: true, addressId: duplicate?.id ?? row.id };
 }
 
 function refreshAddressPages() {
@@ -29,6 +90,11 @@ export async function saveShippingAddress(
   const parsed = savedAddressSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: '배송지 입력값을 확인해 주세요.' };
+
+  if (process.env.DEALKEY_PUBLIC_CATALOG === '1') {
+    try { return await saveCloudflareAddress(parsed.data); }
+    catch { return { ok: false, error: '배송지를 저장하지 못했습니다.' }; }
+  }
 
   const auth = await authenticatedClient();
   if (!auth) return { ok: false, error: '로그인 후 배송지를 저장해 주세요.' };
@@ -103,6 +169,21 @@ export async function setDefaultShippingAddress(
 ): Promise<AddressActionResult> {
   if (!/^[0-9a-f-]{36}$/i.test(addressId))
     return { ok: false, error: '배송지를 확인해 주세요.' };
+  if (process.env.DEALKEY_PUBLIC_CATALOG === '1') {
+    const auth = await cloudflareAddressUser();
+    if (!auth) return { ok: false, error: '로그인이 필요합니다.' };
+    const owned = await auth.database.prepare('SELECT id FROM addresses WHERE id = ? AND user_id = ? LIMIT 1')
+      .bind(addressId, auth.userId).first<{ id: string }>();
+    if (!owned) return { ok: false, error: '기본 배송지를 변경하지 못했습니다.' };
+    const results = await auth.database.batch([
+      auth.database.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').bind(auth.userId),
+      auth.database.prepare('UPDATE addresses SET is_default = 1, updated_at = ? WHERE id = ? AND user_id = ?')
+        .bind(new Date().toISOString(), addressId, auth.userId),
+    ]);
+    if (results.some((result) => !result.success)) return { ok: false, error: '기본 배송지를 변경하지 못했습니다.' };
+    refreshAddressPages();
+    return { ok: true, addressId };
+  }
   const auth = await authenticatedClient();
   if (!auth) return { ok: false, error: '로그인이 필요합니다.' };
 
@@ -124,6 +205,15 @@ export async function deleteShippingAddress(
 ): Promise<AddressActionResult> {
   if (!/^[0-9a-f-]{36}$/i.test(addressId))
     return { ok: false, error: '배송지를 확인해 주세요.' };
+  if (process.env.DEALKEY_PUBLIC_CATALOG === '1') {
+    const auth = await cloudflareAddressUser();
+    if (!auth) return { ok: false, error: '로그인이 필요합니다.' };
+    const result = await auth.database.prepare('DELETE FROM addresses WHERE id = ? AND user_id = ?')
+      .bind(addressId, auth.userId).run();
+    if (!result.success || !result.meta?.changes) return { ok: false, error: '배송지를 삭제하지 못했습니다.' };
+    refreshAddressPages();
+    return { ok: true };
+  }
   const auth = await authenticatedClient();
   if (!auth) return { ok: false, error: '로그인이 필요합니다.' };
 
