@@ -13,6 +13,7 @@ import type { CartItem } from '@closed-commerce/types';
 import { resolveCatalogAccess } from '@/lib/catalog-data';
 import { createServerAppClient, getRequestUser } from '@/lib/supabase-server';
 import { loadStoreSettings } from '@/lib/store-settings';
+import { getCommerceDatabase, getCatalogDatabase } from '@/lib/cloudflare/runtime-bindings';
 
 /**
  * 장바구니/주문서의 금액을 서버에서만 계산한다.
@@ -74,6 +75,96 @@ function demoQuote(items: CartItem[]): CartQuote {
   };
 }
 
+type CloudflareProduct = {
+  id: string; slug: string; name: string; shipping_fee: number | null;
+  shipping_bundle_quantity: number | null; status: string; visibility: string;
+};
+type CloudflareOption = { id: string; product_id: string; name: string; value: string; price: number; sort_order: number };
+
+async function quoteCloudflareCart(items: CartItem[]): Promise<CartQuote> {
+  const user = await getRequestUser();
+  const { shippingPolicy } = await loadStoreSettings();
+  if (!user) return { lines: [], totals: EMPTY_TOTALS, issues: [], authenticated: false, shippingPolicy };
+  if (items.length === 0) return { lines: [], totals: EMPTY_TOTALS, issues: [], authenticated: true, shippingPolicy };
+
+  const db = getCommerceDatabase();
+  const [{ role }, relationship] = await Promise.all([
+    db.prepare('SELECT role FROM profiles WHERE id = ? LIMIT 1').bind(user.id).first<{ role: string | null }>()
+      .then((row) => ({ role: row?.role ?? null })),
+    db.prepare(`SELECT rc.code, rc.status FROM referral_relationships rr
+      JOIN referral_codes rc ON rc.id = rr.referral_code_id
+      WHERE rr.referred_user_id = ? LIMIT 1`).bind(user.id).first<{ code: string | null; status: string | null }>(),
+  ]);
+  const priceVisible = role === 'operator' || role === 'admin'
+    || Boolean(relationship?.code && relationship.status === 'active');
+  if (!priceVisible) {
+    return {
+      lines: [], totals: EMPTY_TOTALS,
+      issues: [{ productId: '', reason: '추천 코드로 가입한 회원만 가격 확인과 주문이 가능합니다.' }],
+      authenticated: true, shippingPolicy,
+    };
+  }
+
+  const productIds = [...new Set(items.map((item) => item.productId))].filter((id) => /^[0-9a-f-]{36}$/i.test(id));
+  if (productIds.length === 0) {
+    return {
+      lines: [], totals: EMPTY_TOTALS,
+      issues: items.map((item) => ({ productId: item.productId, optionId: item.optionId, reason: '더 이상 판매하지 않는 상품입니다.' })),
+      authenticated: true, shippingPolicy,
+    };
+  }
+  const placeholders = productIds.map(() => '?').join(', ');
+  const [{ results: products }, { results: options }, { results: stock }, { results: images }] = await Promise.all([
+    db.prepare(`SELECT id, slug, name, shipping_fee, shipping_bundle_quantity, status, visibility
+      FROM products WHERE id IN (${placeholders}) AND status = 'active' AND visibility != 'hidden'`)
+      .bind(...productIds).all<CloudflareProduct>(),
+    db.prepare(`SELECT id, product_id, name, value, price, sort_order FROM product_options
+      WHERE product_id IN (${placeholders}) ORDER BY product_id, sort_order`)
+      .bind(...productIds).all<CloudflareOption>(),
+    db.prepare(`SELECT product_id, quantity, reserved_quantity FROM inventory WHERE product_id IN (${placeholders})`)
+      .bind(...productIds).all<{ product_id: string; quantity: number | null; reserved_quantity: number | null }>(),
+    getCatalogDatabase().prepare(`SELECT product_id, storage_path FROM public_store_product_images
+      WHERE product_id IN (${placeholders}) AND role = 'thumbnail' ORDER BY sort_order`)
+      .bind(...productIds).all<{ product_id: string; storage_path: string }>(),
+  ]);
+  const productMap = new Map(products.map((product) => [product.id, product]));
+  const optionMap = new Map(options.map((option) => [option.id, option]));
+  const optionsByProduct = new Map<string, CloudflareOption[]>();
+  for (const option of options) optionsByProduct.set(option.product_id, [...(optionsByProduct.get(option.product_id) ?? []), option]);
+  const stockMap = new Map(stock.map((row) => [row.product_id, Math.max(0, (row.quantity ?? 0) - (row.reserved_quantity ?? 0))]));
+  const imageMap = new Map<string, string>();
+  for (const image of images) if (!imageMap.has(image.product_id)) imageMap.set(image.product_id, getProductImageUrl(image.storage_path, ''));
+  const lines: QuotedLine[] = [];
+  const issues: CartQuote['issues'] = [];
+  for (const item of items) {
+    const product = productMap.get(item.productId);
+    if (!product) {
+      issues.push({ productId: item.productId, optionId: item.optionId, reason: '지금은 구매할 수 없는 상품입니다.' });
+      continue;
+    }
+    const productOptions = optionsByProduct.get(item.productId) ?? [];
+    const option = item.optionId ? optionMap.get(item.optionId) : productOptions[0];
+    if (!option || option.product_id !== item.productId) {
+      issues.push({ productId: item.productId, optionId: item.optionId, reason: `${product.name}의 선택 옵션이 변경되었습니다.` });
+      continue;
+    }
+    const knownStock = stockMap.get(item.productId);
+    if (knownStock !== undefined && knownStock < item.quantity) {
+      issues.push({
+        productId: item.productId, optionId: item.optionId,
+        reason: knownStock === 0 ? `${product.name} 품절입니다.` : `${product.name} 재고가 ${knownStock}개 남아 수량을 줄여야 합니다.`,
+      });
+    }
+    lines.push({
+      productId: product.id, productName: product.name, optionId: option.id,
+      optionName: `${option.name}: ${option.value}`, unitPrice: option.price,
+      shippingFee: product.shipping_fee ?? 0, shippingBundleQuantity: product.shipping_bundle_quantity ?? 1,
+      quantity: item.quantity, availableStock: knownStock, imageUrl: imageMap.get(product.id), slug: product.slug,
+    });
+  }
+  return { lines, totals: calculateCartTotalsFromLines(lines, undefined, shippingPolicy), issues, authenticated: true, shippingPolicy };
+}
+
 /**
  * 판매 가능 재고를 읽는다.
  * 호출 전에 반드시 RLS로 "이 회원이 볼 수 있는 상품"을 확정해야 한다 —
@@ -97,6 +188,7 @@ async function loadAvailableStock(productIds: string[]): Promise<Map<string, num
 }
 
 export async function quoteCart(items: CartItem[]): Promise<CartQuote> {
+  if (process.env.DEALKEY_PUBLIC_CATALOG === '1') return quoteCloudflareCart(items);
   if (resolveRuntimeMode({ requireServiceRole: false }) !== 'supabase') {
     return items.length === 0
       ? { lines: [], totals: EMPTY_TOTALS, issues: [], authenticated: true, shippingPolicy: DEFAULT_SHIPPING_POLICY }

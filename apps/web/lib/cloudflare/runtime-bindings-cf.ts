@@ -30,11 +30,6 @@ export function getSignupRuntimeBindings() {
   };
 }
 
-export function getAddressRuntimeBindings() {
-  return {
-    authDatabase: env.AUTH_DB,
-    commerceDatabase: env.COMMERCE_DB,
-    baseURL: env.AUTH_BASE_URL,
-    authSecret: env.AUTH_SECRET,
-  };
+export function getCommerceDatabase() {
+  return env.COMMERCE_DB;
 }

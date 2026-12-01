@@ -6,7 +6,7 @@ import {
   type SavedAddressInput,
 } from '@closed-commerce/validation';
 import { createServerAppClient, getRequestUser } from '@/lib/supabase-server';
-import { getAddressRuntimeBindings } from '@/lib/cloudflare/runtime-bindings';
+import { getCommerceDatabase } from '@/lib/cloudflare/runtime-bindings';
 
 export type AddressActionResult =
   | { ok: true; addressId?: string }
@@ -22,9 +22,7 @@ async function authenticatedClient() {
 async function cloudflareAddressUser() {
   const user = await getRequestUser();
   if (!user) return null;
-  const bindings = getAddressRuntimeBindings();
-  if (!bindings.authSecret) return null;
-  return { userId: user.id, database: bindings.commerceDatabase };
+  return { userId: user.id, database: getCommerceDatabase() };
 }
 
 async function saveCloudflareAddress(value: SavedAddressInput): Promise<AddressActionResult> {

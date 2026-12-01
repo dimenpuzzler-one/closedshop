@@ -3,7 +3,7 @@ import 'server-only';
 import { hasSupabaseEnv } from '@closed-commerce/db';
 import { createServerAppClient, getRequestUser } from '@/lib/supabase-server';
 import type { SavedShippingAddress } from '@/lib/shipping-addresses';
-import { getAddressRuntimeBindings } from '@/lib/cloudflare/runtime-bindings';
+import { getCommerceDatabase } from '@/lib/cloudflare/runtime-bindings';
 
 type CloudflareAddressRow = {
   id: string; label: string | null; recipient_name: string | null; phone: string | null;
@@ -18,8 +18,7 @@ export async function loadSavedAddresses(): Promise<SavedShippingAddress[]> {
   if (process.env.DEALKEY_PUBLIC_CATALOG === '1') {
     const user = await getRequestUser();
     if (!user) return [];
-    const { commerceDatabase } = getAddressRuntimeBindings();
-    const { results } = await commerceDatabase.prepare(`
+    const { results } = await getCommerceDatabase().prepare(`
       SELECT id, label, recipient_name, phone, postal_code, address_line1, address_line2,
         delivery_message, is_default, jibun_address, building_name, sido, sigungu,
         eupmyeondong, adm_cd, road_name_code, building_management_no
