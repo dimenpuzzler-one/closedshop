@@ -47,6 +47,8 @@ The initial table-list API's catalog estimates showed zeros for populated tables
 
 ## Preview evidence and boundaries
 
+- 2026-12-01 unbound commerce snapshot schema follow-up: all 16 source unique constraints/indexes were read-only preflighted against D1 with zero duplicate groups, then applied through additive migration `0003_unique_constraints.sql`. Post-apply checks found 16 indexes and the same 1,016 total rows (1,010 public + 6 minimal Auth metadata). Foreign-key and CHECK constraints remain absent.
+
 - 2026-12-01 freshness refresh: source Supabase and unbound D1 both contain 1,008 rows across the 29 public tables after an append-only import of two newer analytics events. All per-table counts match; the two imported rows were field-compared and seven mutable-table `updated_at` maxima match. The remaining 29-table full-column audit is still the 2026-12-01 prior snapshot audit; same-count field changes in tables without reliable update timestamps are not ruled out by this refresh.
 
 - Customer and admin Workers are deployed as isolated `workers.dev` previews; neither has production bindings or secret values.
