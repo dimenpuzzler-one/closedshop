@@ -620,6 +620,29 @@ export async function loadAdminReferralCodes(): Promise<{ source: AdminDataSourc
 
 export async function loadAdminPromotions(): Promise<{ source: AdminDataSource; promotions: PromotionCode[] }> {
   const gate = await adminGate();
+  if (gate.source === 'cloudflare') {
+    try {
+      const { results } = await gate.database.prepare(
+        'SELECT c.id, c.code, c.status, c.starts_at, c.expires_at, c.total_usage_limit, c.per_member_usage_limit, c.usage_count, r.product_ids, r.referral_code_ids, r.minimum_order_amount, r.minimum_quantity, r.discount_rate, r.discount_amount FROM promotion_codes c LEFT JOIN promotion_rules r ON r.promotion_code_id = c.id ORDER BY c.code',
+      ).all<{
+        id: string; code: string; status: PromotionCode['status']; starts_at: string | null; expires_at: string | null;
+        total_usage_limit: number | null; per_member_usage_limit: number | null; usage_count: number; product_ids: string | null;
+        referral_code_ids: string | null; minimum_order_amount: number | null; minimum_quantity: number | null; discount_rate: number | null; discount_amount: number | null;
+      }>();
+      const parseIds = (value: string | null) => {
+        try { const parsed: unknown = JSON.parse(value ?? '[]'); return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []; }
+        catch { return []; }
+      };
+      return { source: 'cloudflare', promotions: results.map((row) => ({
+        id: row.id, code: row.code, status: row.status, startsAt: row.starts_at ?? undefined, expiresAt: row.expires_at ?? undefined,
+        totalUsageLimit: row.total_usage_limit ?? undefined, perMemberUsageLimit: row.per_member_usage_limit ?? undefined, usageCount: row.usage_count,
+        rule: { productIds: parseIds(row.product_ids), referralCodeIds: parseIds(row.referral_code_ids), minimumOrderAmount: row.minimum_order_amount ?? undefined,
+          minimumQuantity: row.minimum_quantity ?? undefined, discountRate: row.discount_rate ?? undefined, discountAmount: row.discount_amount ?? undefined },
+      })) };
+    } catch {
+      return { source: 'unavailable', promotions: [] };
+    }
+  }
   if (gate.source !== 'supabase') return { source: gate.source, promotions: gate.source === 'demo' ? DEMO_PROMOTIONS : [] };
   const client = gate.client;
   const { data: codes, error } = await client.from('promotion_codes').select('id, code, status, starts_at, expires_at, total_usage_limit, per_member_usage_limit, usage_count').order('code');
