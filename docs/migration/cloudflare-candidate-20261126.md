@@ -63,3 +63,9 @@ Candidate based on the previously inspected production source commit `ed9ab59`. 
 - Added `cloudflare/d1/runtime_migrations/0001_runtime_constraints.sql` and applied it with Wrangler 4.63.0 through a dedicated migrations directory. The migration rebuilds the 30 snapshot tables with the source-required NOT NULL fields, all 40 mapped foreign-key edges, and 79 CHECK rules; it restores all 16 unique indexes from `0003_unique_constraints.sql` after the rebuild.
 - Read-only verification after apply found 1,016 rows (unchanged), 16 unique indexes, and no rows from `PRAGMA foreign_key_check`. D1 migration history reports the runtime migration applied. No source Supabase rows were written, and the database remains unbound from customer/admin Workers.
 - This is schema constraint enforcement only. It does not port Postgres RLS/auth behavior, application transaction/RPC semantics, checkout/payment/refund behavior, admin writes, or production DNS/cutover. Keep Vercel and Supabase dependencies until those paths are moved and verified.
+
+## 2026-12-01 public catalog projection refresh
+
+- Re-ran the idempotent public projection sync from the full unbound `dealkey-commerce` snapshot into the isolated `dealkey-public-catalog` D1 used only by the Cloudflare storefront preview.
+- All source rows were upserted by ID before stale rows were pruned. Post-sync ID and count verification succeeded: 11 products, 11 options, 44 images, 7 categories, 1 store-settings row, and 9 home banners.
+- The source snapshot and production Supabase/Vercel services were not changed. Only the nonproduction public-catalog D1 was written; it still excludes customer, auth, order, payment, commission, audit, inventory, and member-price data.
