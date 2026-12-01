@@ -64,6 +64,12 @@ Candidate based on the previously inspected production source commit `ed9ab59`. 
 - Read-only verification after apply found 1,016 rows (unchanged), 16 unique indexes, and no rows from `PRAGMA foreign_key_check`. D1 migration history reports the runtime migration applied. No source Supabase rows were written, and the database remains unbound from customer/admin Workers.
 - This is schema constraint enforcement only. It does not port Postgres RLS/auth behavior, application transaction/RPC semantics, checkout/payment/refund behavior, admin writes, or production DNS/cutover. Keep Vercel and Supabase dependencies until those paths are moved and verified.
 
+## 2026-12-01 analytics freshness delta
+
+- A later read-only exact-count query found 470 `analytics_events` in the active Seoul Supabase source, with latest `occurred_at` `2026-12-01 03:11:48.481939+00`. The unbound APAC `dealkey-commerce` D1 snapshot had 468 at the previously recorded watermark.
+- Imported only the two source rows newer than that watermark into the unbound full-commerce snapshot. Readback matched every field for both rows; D1 now reports 470 events and the same latest timestamp. `PRAGMA foreign_key_check(analytics_events)` returned no rows; the verification query was read-only (`rows_written: 0`, `changed_db: false`).
+- This supersedes the earlier 1,008-row freshness note: the current public snapshot has 1,010 rows across 29 tables, plus six minimal Auth metadata rows (1,016 total). This was an append-only analytics delta, not a new full-column comparison of all source rows. Supabase remained read-only; no Worker binding, production write, DNS, or app cutover occurred.
+
 ## 2026-12-01 public catalog projection refresh
 
 - Re-ran the idempotent public projection sync from the full unbound `dealkey-commerce` snapshot into the isolated `dealkey-public-catalog` D1 used only by the Cloudflare storefront preview.
