@@ -91,12 +91,15 @@ async function quoteCloudflareCart(items: CartItem[]): Promise<CartQuote> {
   const [{ role }, relationship] = await Promise.all([
     db.prepare('SELECT role FROM profiles WHERE id = ? LIMIT 1').bind(user.id).first<{ role: string | null }>()
       .then((row) => ({ role: row?.role ?? null })),
-    db.prepare(`SELECT rc.code, rc.status FROM referral_relationships rr
+    db.prepare(`SELECT rc.code FROM referral_relationships rr
       JOIN referral_codes rc ON rc.id = rr.referral_code_id
-      WHERE rr.referred_user_id = ? LIMIT 1`).bind(user.id).first<{ code: string | null; status: string | null }>(),
+      WHERE rr.referred_user_id = ? AND rc.status = 'active'
+        AND (rc.starts_at IS NULL OR julianday(rc.starts_at) <= julianday('now'))
+        AND (rc.expires_at IS NULL OR julianday(rc.expires_at) >= julianday('now'))
+      LIMIT 1`).bind(user.id).first<{ code: string }>(),
   ]);
   const priceVisible = role === 'operator' || role === 'admin'
-    || Boolean(relationship?.code && relationship.status === 'active');
+    || Boolean(relationship?.code);
   if (!priceVisible) {
     return {
       lines: [], totals: EMPTY_TOTALS,

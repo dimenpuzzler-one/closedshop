@@ -1,5 +1,13 @@
 # Dealkey(딜키) 핸드오프 문서
 
+## 세션 마감 · 2026-12-02
+
+Cloudflare 고객 로그인은 D1 자격이 이미 있는 계정에 Supabase 공개키를 요구하지 않습니다. 기존 계정의 최초 이전에만 Supabase 설정을 사용합니다. 운영 전환 전에는 남은 계정 수를 확인하고, 이전할 수 없는 계정에는 비밀번호 재설정 경로를 마련한 뒤 Supabase 검증을 종료합니다.
+
+다음 관리자·결제 검증에는 합성 데이터만 담은 별도 Auth/Commerce D1과 결제 샌드박스를 사용하면 고객 스냅샷 및 운영 결제와 분리한 상태에서 전체 흐름을 반복할 수 있습니다.
+
+검증용 계정과 세션을 정리한 뒤 가입 이벤트 두 건이 남은 것을 확인해 제거했습니다. D1 이벤트 집계는 기존 470건으로 복원했습니다. 다음 검증에서는 계정 삭제 전에 생성한 이벤트 ID를 기록하고 이벤트부터 삭제한 뒤 집계를 대조합니다. 관리자 Worker `0406ecfd`, 고객 Worker `7e86a347`에서 확인했습니다. 견적의 코드 유효기간 수정은 로컬 소스에 반영했습니다.
+
 ## 2026-12-01 migration checkpoint
 
 - **Latest Cloudflare admin preview deployment (2026-12-01):** deployed the current `main` admin Worker source as `dealkey-admin-compatibility-preview` version `0406ecfd-6ed8-49ac-86ce-f258ac4da373`. `cf deploy --dry-run` and deployment build completed; bindings include isolated auth D1, the copied commerce D1 snapshot, product-image R2, and login rate limiting. Read-only smoke checks returned `/login` 200, `/products`, `/orders`, and `/settlements` 307 to `/login`, and anonymous product/order API requests 401. Authenticated admin reads/writes remain unverified because no nonproduction admin session has been exercised. No production route, Vercel/Supabase setting, live customer row, payment, or DNS was changed.
@@ -20,7 +28,7 @@
 - **Next work:** (1) use a dedicated nonproduction admin identity to verify authenticated D1 reads/writes, (2) determine a safe payment/refund sandbox and port its provider path without production credentials, (3) finish parity audit and production cutover/rollback planning. If credentials or a sandbox are unavailable, record the blocker and continue independent migration work.
 - **Current code reference:** admin read loaders, category/settings mutations, and D1 product/category paths are in main commits `0600389`, `b473db9`, `28bc74e`, `94f6892`, `68e236b`, `5bf8572`, and `76d6c26`; preview deployed and anonymous auth gates verified. Authenticated rendering and mutation behavior remain unverified.
 
-## Cloudflare 이전 진행 상황 (2026-11-30)
+## 초기 Cloudflare 이전 기록 (2026-11-30~12-01)
 
 ### 2026-12-01 preview 진행 기록
 

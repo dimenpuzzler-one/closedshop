@@ -35,7 +35,7 @@ export async function POST(request: Request) {
   const email = body.email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return invalidCredentials();
   const bindings = getAuthRuntimeBindings();
-  if (!bindings.authSecret || !bindings.supabasePublishableKey) {
+  if (!bindings.authSecret) {
     return NextResponse.json({ error: '로그인 시스템 설정이 완료되지 않았습니다.' }, { status: 503 });
   }
 
@@ -62,6 +62,7 @@ export async function POST(request: Request) {
       return toSafeAuthResponse(result, '로그인되었습니다.', '이메일 또는 비밀번호를 확인해 주세요.');
     }
 
+    if (!bindings.supabaseAuthURL || !bindings.supabasePublishableKey) return invalidCredentials();
     const legacy = await verifyLegacyDealKeyPassword({
       authURL: bindings.supabaseAuthURL,
       publishableKey: bindings.supabasePublishableKey,
