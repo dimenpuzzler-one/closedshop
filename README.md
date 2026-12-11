@@ -415,3 +415,11 @@ pnpm --filter web dev
 
 `SUPABASE_SERVICE_ROLE_KEY`와 `PAYDATAKR_PAY_KEY`는 서버 전용 비밀값입니다.
 채팅이나 문서에 붙여넣지 말고, 이 두 경로로만 옮깁니다.
+
+## Graphify 코드 지식 그래프 (로컬)
+
+이 저장소는 [graphify](https://github.com/Graphify-Labs/graphify)로 만든 코드 지식 그래프(`graphify-out/`)를 AI 에이전트(Claude Code·Codex)의 코드 탐색에 쓴다. 그래프 파일과 `.graphifyignore`는 git에 올리지 않고 각 컴퓨터에서 만든다.
+
+- **커밋한 뒤에는 항상 그래프를 갱신한다:** 저장소 루트에서 `graphify update .`를 실행한다. pull이나 브랜치 전환 뒤에도 같다. 코드 구조만 로컬에서 다시 읽으므로 LLM 비용이 들지 않는다.
+- 갱신하지 않은 그래프는 옛 파일·줄 위치를 가리켜 에이전트를 잘못된 곳으로 안내할 수 있다. 그래프 결과가 실제 파일과 다르면 파일을 기준으로 삼고 그래프를 다시 갱신한다.
+- 새 컴퓨터에서 처음 만들 때: `pip install --user "graphifyy[sql]"` → `.graphifyignore`에 `node_modules/`, 빌드·캐시·임시 폴더를 적는다 → `graphify extract . --code-only` → `graphify cluster-only .`

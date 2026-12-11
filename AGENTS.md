@@ -46,4 +46,5 @@ Rules:
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- **커밋 후 그래프 갱신 필수:** 코드를 커밋했거나 pull·브랜치 전환을 했으면 바로 `graphify update .`를 실행해 graphify-out/을 최신으로 유지한다(LLM 비용 없음). 그래프 결과가 실제 파일과 다르면 파일을 기준으로 삼고 그래프를 갱신한다.
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
